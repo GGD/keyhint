@@ -5,13 +5,14 @@
 #include "accessible.h"
 
 #include <QElapsedTimer>
+#include <QThread>
 
 #include <algorithm>
 
 namespace {
 
 struct Walk {
-    QList<QRect> targets;
+    QList<QRect> targets, described;
     QRect bounds;
     // The rectangle, in the application's own coordinates, that the
     // compositor's window covers, and how many pixels one of its units is.
@@ -23,6 +24,8 @@ struct Walk {
 
 // A stuck application must not hold the hints back for long.
 constexpr int kDeadlineMs = 1200;
+// How long a window that has just been woken gets to describe itself.
+constexpr int kWakeMs = 150;
 constexpr int kMaxNodes = 8000;
 constexpr int kMaxChildren = 600;
 constexpr int kMaxDepth = 80;
@@ -150,6 +153,21 @@ QRectF contentRect(AtspiAccessible *frame, const QRect &frameRect) {
     return content;
 }
 
+// Text and pictures that are only that.
+bool plainRole(AtspiRole role) {
+    switch (role) {
+    case ATSPI_ROLE_STATIC:
+    case ATSPI_ROLE_LABEL:
+    case ATSPI_ROLE_PARAGRAPH:
+    case ATSPI_ROLE_HEADING:
+    case ATSPI_ROLE_IMAGE:
+    case ATSPI_ROLE_ICON:
+        return true;
+    default:
+        return false;
+    }
+}
+
 void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
     if (depth > kMaxDepth || ++state.visited > kMaxNodes || state.clock.elapsed() > kDeadlineMs)
         return;
@@ -172,7 +190,7 @@ void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
     const AtspiRole role = atspi_accessible_get_role(node, nullptr);
     const bool wanted = depth > 0 && enabled
                         && (clickableRole(role) || ((focusable || editable) && !containerRole(role)));
-    if (wanted) {
+    if (wanted || (depth > 0 && plainRole(role))) {
         QRect rect;
         if (windowExtents(node, &rect)) {
             // A web page is already in pixels, and only shifted by where
@@ -184,7 +202,7 @@ void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
                                                  rect.width() * state.scale, rect.height() * state.scale);
             rect = placed.toRect().intersected(state.bounds);
             if (rect.width() >= 4 && rect.height() >= 4)
-                state.targets << rect;
+                (wanted ? state.targets : state.described) << rect;
         }
     }
 
@@ -241,6 +259,29 @@ AtspiAccessible *findWindow(AtspiAccessible *application, const QString &title) 
 
 } // namespace
 
+// Chromium, and so every Electron application, keeps its windows and
+// pages undescribed until something asks for a window's attributes; then
+// the whole of it is there within a few hundredths of a second. Asking
+// costs nothing anywhere else.
+void wake(AtspiAccessible *window) {
+    if (GHashTable *attributes = atspi_accessible_get_attributes(window, nullptr))
+        g_hash_table_unref(attributes);
+    if (atspi_accessible_get_child_count(window, nullptr) > 0)
+        return;
+    QElapsedTimer waited;
+    waited.start();
+    while (waited.elapsed() < kWakeMs) {
+        QThread::msleep(10);
+        atspi_accessible_clear_cache(window);
+        if (atspi_accessible_get_child_count(window, nullptr) > 0) {
+            // The page follows the window's own controls by a moment.
+            QThread::msleep(40);
+            atspi_accessible_clear_cache(window);
+            return;
+        }
+    }
+}
+
 AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSize &size) {
     AccessibleScan scan;
 
@@ -273,6 +314,7 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
         if (atspi_accessible_get_process_id(application, nullptr) == pid) {
             if (AtspiAccessible *window = findWindow(application, title)) {
                 scan.windowFound = true;
+                wake(window);
                 state.content = QRectF();
                 state.scale = 1;
                 bool placed = true;
@@ -299,6 +341,7 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
     g_object_unref(desktop);
 
     scan.targets = tidyTargets(state.targets);
+    scan.described = state.described;
     return scan;
 }
 

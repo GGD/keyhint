@@ -72,7 +72,7 @@ QList<QRect> seen(const QImage &shot, const QRect &origin, const QRect &area, bo
                          qRound(rect.width() / scale), qRound(rect.height() / scale));
     }
     if (unread)
-        *unread = {part, sentences, scale, area.topLeft()};
+        *unread = {part, sentences, {}, scale, area.topLeft()};
     return targets;
 }
 
@@ -84,7 +84,8 @@ QList<QRect> DesktopScanner::read(const Unread &unread, const QList<QRect> &know
         const QRect link(qRound(rect.x() / unread.scale) + unread.origin.x(), qRound(rect.y() / unread.scale) + unread.origin.y(),
                          qRound(rect.width() / unread.scale), qRound(rect.height() / unread.scale));
         // A link the window named, or one seen by its colour, is not new.
-        if (std::none_of(known.cbegin(), known.cend(), [&](const QRect &k) { return k.intersects(link); }))
+        if (std::none_of(known.cbegin(), known.cend(), [&](const QRect &k) { return k.intersects(link); })
+            && std::none_of(unread.plain.cbegin(), unread.plain.cend(), [&](const QRect &p) { return p.contains(link.center()); }))
             links << link;
     }
     return tidyTargets(links).mid(0, kMostRead);
@@ -119,6 +120,9 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
     Unread text;
     for (const QRect &target : std::as_const(told.targets))
         targets << target.translated(window.geometry.topLeft());
+    QList<QRect> plain;
+    for (const QRect &rect : std::as_const(told.described))
+        plain << rect.translated(window.geometry.topLeft());
 
     // The rest is found by looking. Bars never describe themselves, and
     // few windows describe all of themselves: a browser keeps its pages
@@ -129,12 +133,17 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
         const QRect origin = !window.monitor.isEmpty() ? window.monitor : window.geometry;
         const QImage shot = capture(origin);
         if (window.valid) {
+            // What is seen counts only where the window said nothing: not
+            // on a control it named, nor on what it called plain text or a
+            // picture.
             const QList<QRect> known = targets;
             for (const QRect &found : seen(shot, origin, window.geometry, false, &text)) {
-                const QRect near = found.adjusted(-4, -4, 4, 4);
-                if (std::none_of(known.cbegin(), known.cend(), [&](const QRect &k) { return k.intersects(near); }))
+                const auto holds = [&](const QRect &p) { return p.contains(found.center()); };
+                if (std::none_of(known.cbegin(), known.cend(), [&](const QRect &k) { return k.intersects(found); })
+                    && std::none_of(plain.cbegin(), plain.cend(), holds))
                     targets << found;
             }
+            text.plain = plain;
         }
         for (const QRect &bar : window.bars)
             targets += seen(shot, origin, bar, true);

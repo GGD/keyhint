@@ -13,6 +13,9 @@ struct AccessibleScan {
     // False when no application on the bus owns the window.
     bool windowFound = false;
     QList<QRect> targets;
+    // What the window says is there but not for clicking: plain text and
+    // pictures. Nothing seen on top of these is a target.
+    QList<QRect> described;
 };
 
 // Walks the AT-SPI tree of the window process `pid` shows as `title`.

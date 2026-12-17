@@ -24,6 +24,8 @@ public:
     struct Unread {
         QImage picture;
         QList<QRect> sentences;
+        // Where the window says there is only plain text or a picture.
+        QList<QRect> plain;
         double scale = 1;
         QPoint origin;
     };

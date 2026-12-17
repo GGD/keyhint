@@ -75,7 +75,15 @@ Two places, merged:
   found by reading the text with `tesseract`, where it is installed; those
   hints arrive a moment after the rest, and no label changes when they do.
 
-What is seen is kept only where the window named nothing itself.
+What is seen is kept only where the window said nothing: not on a control
+it named, nor on what it called plain text or a picture. So a window that
+describes itself fully gets hints on exactly what can be clicked.
+
+Chromium and every Electron application describe themselves only once
+asked, and only if the desktop's accessibility switch was on when they
+started. Keyhint turns that switch on (it stays on) and asks each time, so
+no launch flag is needed; an application already running when the switch
+first went on has to be restarted once.
 
 The pointer is driven through `wlr-virtual-pointer`, which Hyprland and the
 wlroots compositors provide.
