@@ -20,6 +20,8 @@ struct AccessibleScan {
     // What the window says is there but not for clicking: plain text and
     // pictures. Nothing seen on top of these is a target.
     QList<QRect> described;
+    // The targets that are for typing in, which may well show as nothing.
+    QList<QRect> fields;
     // The same two for a view set somewhere inside the window by a host
     // that doesn't say where (a browser built around an embedded engine):
     // relative to the view's own corner, wherever that is.

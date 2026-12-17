@@ -13,7 +13,7 @@
 namespace {
 
 struct Walk {
-    QList<QRect> targets, described;
+    QList<QRect> targets, described, fields;
     // The page, when there is one: its rectangle is the view it is in.
     QRect page;
     QRect bounds;
@@ -188,8 +188,10 @@ void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
     g_object_unref(states);
 
     // What is hidden hides everything in it; the window itself is taken as
-    // shown, since the compositor says it has the keyboard.
-    if (depth > 0 && !showing)
+    // shown, since the compositor says it has the keyboard. Not so in a
+    // page: a bar that stays put while its page scrolls is still showing
+    // when the part of the page it belongs to has long gone off the top.
+    if (depth > 0 && !showing && !inWeb)
         return;
 
     const AtspiRole role = atspi_accessible_get_role(node, nullptr);
@@ -198,9 +200,9 @@ void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
         // names no control is not one, whatever it looks like.
         state.described << QRectF(state.page).translated(-state.content.topLeft() * state.scale).toRect();
     }
-    const bool wanted = depth > 0 && enabled
+    const bool wanted = depth > 0 && enabled && showing
                         && (clickableRole(role) || ((focusable || editable) && !containerRole(role)));
-    if (wanted || (depth > 0 && plainRole(role))) {
+    if (wanted || (depth > 0 && showing && plainRole(role))) {
         QRect rect;
         if (windowExtents(node, &rect)) {
             // A web page is already in pixels, and only shifted by where
@@ -213,6 +215,8 @@ void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
             rect = placed.toRect().intersected(state.bounds);
             if (rect.width() >= 4 && rect.height() >= 4)
                 (wanted ? state.targets : state.described) << rect;
+            if (wanted && editable && rect.width() >= 4 && rect.height() >= 4)
+                state.fields << rect;
         }
     }
 
@@ -360,6 +364,8 @@ QList<AccessibleScan> describeWindow(qint64 pid, const QString &title, const QSi
                 walk(window, state, 0);
                 (placed ? scan.targets : scan.adriftTargets) = tidyTargets(state.targets);
                 (placed ? scan.described : scan.adriftDescribed) = state.described;
+                if (placed)
+                    scan.fields = state.fields;
                 scan.adriftView = placed ? QSize() : state.page.size();
                 if (!state.targets.isEmpty()) {
                     scans << scan;

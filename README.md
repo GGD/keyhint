@@ -1,12 +1,34 @@
 # Keyhint
 
-Click and scroll any window from the keyboard, on Wayland: Hyprland and sway
-(and so Omarchy), in any application, with nothing to set up for each one.
+Click and scroll any window from the keyboard, on [Omarchy](https://omarchy.org).
 
-![Keyhint labelling what can be clicked](docs/screenshot.png)
+![Hints on a page, a link followed, the page scrolled, hints again](docs/demo.gif)
 
 Press a key, and everything that can be clicked in the focused window gets a
-short label. Type a label and it is clicked. Inspired by Vimac on the Mac.
+short label. Type a label and it is clicked. It works in any application,
+with nothing to set up for each one. Inspired by Vimac on the Mac.
+
+Made for Omarchy: it takes its colours from the current theme and follows
+the language picked in Setup. It also runs on any other Hyprland or sway
+desktop; see [What it needs](#what-it-needs).
+
+## Install
+
+```
+git clone https://github.com/GGD/keyhint
+cd keyhint
+bin/build
+cmake --install build --prefix ~/.local
+```
+
+Everything it builds against is part of Omarchy already. Then bind it, in
+`~/.config/hypr/bindings.lua`:
+
+```lua
+o.bind("SUPER + SEMICOLON", "Keyhint", "keyhint hint")
+o.bind("SUPER + SHIFT + SEMICOLON", "Keyhint grid", "keyhint grid")
+o.bind("SUPER + APOSTROPHE", "Keyhint scroll", "keyhint scroll")
+```
 
 ## Modes
 
@@ -46,9 +68,9 @@ In scroll mode:
 | `g` / `G`   | Top / bottom          |
 | `q` / `Esc` | Leave                 |
 
-## Binding it
+## Other desktops
 
-Hyprland, in `~/.config/hypr/hyprland.conf` (on Omarchy, `bindings.conf`):
+Hyprland without Omarchy, in `~/.config/hypr/hyprland.conf`:
 
 ```
 bind = SUPER, semicolon, exec, keyhint hint
@@ -64,13 +86,16 @@ bindsym $mod+Shift+semicolon exec keyhint grid
 bindsym $mod+apostrophe exec keyhint scroll
 ```
 
+Without Omarchy's theme it uses a dark palette of its own, and English.
+
 ## What it needs
 
 - A compositor with `wlr-layer-shell` and `wlr-virtual-pointer`, and a way
-  to ask it which window has the keyboard: Hyprland and sway today. GNOME
-  and KDE offer none of the three to applications and are not supported.
-- `grim`, for pictures of the screen. From 1.5 on it can picture one window
-  by itself, which keyhint uses where the compositor names its windows.
+  to ask it which window has the keyboard: Hyprland and sway today. Other
+  wlroots compositors (niri, river, labwc) are not supported yet; GNOME
+  and KDE offer none of the three to applications and can't be.
+- `grim`, for pictures of the screen. Where it can picture one window by
+  itself (`grim -T`), keyhint has it do that.
 - The accessibility bus (`at-spi2-core`), which desktops start by
   themselves.
 - Optionally `tesseract` with its English data, to find addresses written
@@ -128,6 +153,8 @@ picture of the window is taken.
 - In a page that describes itself, something made to look like a button
   without being called one gets no label.
 - An open menu or popup has not been tested.
+- A link that has scrolled under a bar which stays put is left out only
+  when nothing of it can be seen.
 - Only the focused window and the bars are labelled.
 
 The pointer is driven through `wlr-virtual-pointer`, which Hyprland and the

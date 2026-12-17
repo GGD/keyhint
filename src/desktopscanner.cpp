@@ -114,7 +114,28 @@ QList<Told> believed(const QList<AccessibleScan> &scans, const QList<QRect> &pie
             for (const QRect &rect : scan.adriftDescribed)
                 told.plain << inLayout(rect).translated(shift);
         } else {
-            told.targets = scan.targets;
+            // A control nothing is seen of is under something else (a link
+            // scrolled beneath a bar that stays put is still "showing"), and
+            // a click there would land on what covers it. What is seen in
+            // two controls that cross, neither inside the other, is the ink
+            // of the one it sits nearer the middle of. A field is the
+            // exception: an empty one may show as nothing at all.
+            for (const QRect &control : scan.targets) {
+                QList<QRect> crossing;
+                for (const QRect &other : scan.targets)
+                    if (other != control && other.intersects(control) && !other.contains(control) && !control.contains(other))
+                        crossing << other;
+                const auto own = [&](const QRect &p) {
+                    if (!control.contains(p.center()))
+                        return false;
+                    const int near = (p.center() - control.center()).manhattanLength();
+                    return std::none_of(crossing.cbegin(), crossing.cend(), [&](const QRect &other) {
+                        return other.contains(p.center()) && (p.center() - other.center()).manhattanLength() < near;
+                    });
+                };
+                if (pieces.isEmpty() || scan.fields.contains(control) || std::any_of(pieces.cbegin(), pieces.cend(), own))
+                    told.targets << control;
+            }
             told.plain = scan.described;
         }
         int holding = 0;
