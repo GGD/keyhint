@@ -26,6 +26,8 @@ public:
         QList<QRect> sentences;
         // Where the window says there is only plain text or a picture.
         QList<QRect> plain;
+        // Every smallest thing seen, in layout coordinates.
+        QList<QRect> pieces;
         double scale = 1;
         QPoint origin;
     };

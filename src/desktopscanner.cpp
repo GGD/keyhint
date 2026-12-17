@@ -67,12 +67,17 @@ QList<QRect> seen(const QImage &shot, const QRect &origin, const QRect &area, bo
     const QImage part = shot.copy(pixels);
     QList<QRect> sentences;
     QList<QRect> targets;
-    for (const QRect &rect : detectTargets(part, dense, scale, unread ? &sentences : nullptr)) {
+    QList<QRect> pieces;
+    for (const QRect &rect : detectTargets(part, dense, scale, unread ? &sentences : nullptr, unread ? &pieces : nullptr)) {
         targets << QRect(qRound(rect.x() / scale) + area.x(), qRound(rect.y() / scale) + area.y(),
                          qRound(rect.width() / scale), qRound(rect.height() / scale));
     }
-    if (unread)
-        *unread = {part, sentences, {}, scale, area.topLeft()};
+    if (unread) {
+        *unread = {part, sentences, {}, {}, scale, area.topLeft()};
+        for (const QRect &rect : std::as_const(pieces))
+            unread->pieces << QRect(qRound(rect.x() / scale) + area.x(), qRound(rect.y() / scale) + area.y(),
+                                    qRound(rect.width() / scale), qRound(rect.height() / scale));
+    }
     return targets;
 }
 
@@ -139,7 +144,7 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
             const QList<QRect> looked = seen(shot, origin, window.geometry, false, &text);
             // A view the window doesn't place is placed by what is seen.
             QList<QRect> inWindow;
-            for (const QRect &rect : looked)
+            for (const QRect &rect : std::as_const(text.pieces))
                 inWindow << rect.translated(-window.geometry.topLeft());
             QPoint shift;
             if (!told.adriftTargets.isEmpty() && !shot.isNull()) {

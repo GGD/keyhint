@@ -139,7 +139,8 @@ int find(std::vector<int> &parent, int i) {
 
 } // namespace
 
-QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList<QRect> *sentences) {
+QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList<QRect> *sentences,
+                           QList<QRect> *pieces) {
     const auto scaled = [scale](int units) { return qMax(1, qRound(units * scale)); };
     const int joinAcross = scaled(dense ? kJoinAcrossDense : kJoinAcross);
     const int glueAcross = scaled(kGlueAcross), glueDown = scaled(kGlueDown);
@@ -318,6 +319,11 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
         }
         things.push_back(box);
     }
+
+    if (pieces)
+        for (const Box &thing : things)
+            if (thing.clear >= 3)
+                *pieces << thing.rect();
 
     // Put together what belongs together on a line.
     std::sort(things.begin(), things.end(), [](const Box &a, const Box &b) { return a.left < b.left; });

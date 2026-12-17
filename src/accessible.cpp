@@ -27,6 +27,7 @@ struct Walk {
 constexpr int kDeadlineMs = 1200;
 // How long a window that has just been woken gets to describe itself.
 constexpr int kWakeMs = 150;
+constexpr int kShadow = 64;
 constexpr int kMaxNodes = 8000;
 constexpr int kMaxChildren = 600;
 constexpr int kMaxDepth = 80;
@@ -363,13 +364,14 @@ bool placeAdrift(const QList<QRect> &controls, const QList<QRect> &seen, const Q
     QHash<QPair<int, int>, int> votes;
     for (const QRect &control : controls.mid(0, 400)) {
         for (const QRect &thing : seen) {
-            // What is seen is the ink, which is no bigger than the box
-            // the control gives for itself, and for text a good deal lower.
-            if (thing.width() > control.width() + 2 || thing.width() < control.width() - 10
-                || thing.height() > control.height() + 2 || thing.height() * 5 < control.height() * 2)
+            // What is seen is the ink: it fits in the box the control
+            // gives for itself, and is not a speck in it.
+            if (thing.width() > control.width() + 2 || thing.height() > control.height() + 2
+                || thing.width() * thing.height() * 7 < control.width() * control.height())
                 continue;
             const QPoint by = thing.center() - control.center();
-            if (by.x() >= 0 && by.y() >= 0 && by.x() < window.width() && by.y() < window.height())
+            // A view starts in the window, or a shadow's width outside it.
+            if (by.x() >= -kShadow && by.y() >= -kShadow && by.x() < window.width() && by.y() < window.height())
                 ++votes[qMakePair(by.x(), by.y())];
         }
     }
@@ -396,7 +398,7 @@ bool placeAdrift(const QList<QRect> &controls, const QList<QRect> &seen, const Q
             next = qMax(next, around(it.key()));
     // In a list every row looks like the next, and a shift of one row
     // fits all but one of them: the true place still has the most.
-    if (most < 4 || most < next + qMax(1, most / 8))
+    if (most < 4 || most < next + 2)
         return false;
     *shift = QPoint(best.first, best.second);
     return true;
