@@ -10,7 +10,7 @@ depends=('qt6-base' 'qt6-declarative' 'layer-shell-qt' 'at-spi2-core' 'wayland' 
 makedepends=('cmake')
 optdepends=('tesseract-data-eng: find addresses written out as plain text')
 source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
-sha256sums=('SKIP')
+sha256sums=('623ff27974aea664bb8fa7d5159fdeb1107073cd1ab3942dc6295ced1395ddd3')
 
 build() {
   cmake -S "$pkgname-$pkgver" -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
