@@ -8,5 +8,7 @@
 // text and icons, each as one rectangle in the image's pixels. It is how a
 // window that tells the accessibility bus nothing still gets hints.
 // `dense` is for bars, where separate items sit as close as the words of a
-// label do elsewhere.
-QList<QRect> detectTargets(const QImage &image, bool dense = false);
+// label do elsewhere. `scale` is how many of the image's pixels make one unit
+// of the desktop's layout (2 on a monitor scaled to 200%), so sizes mean
+// the same on every monitor.
+QList<QRect> detectTargets(const QImage &image, bool dense = false, double scale = 1);

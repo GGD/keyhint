@@ -514,6 +514,25 @@ private slots:
         QCOMPARE(finished.count(), 1);
     }
 
+    void aHeldScrollKeyPicksUpSpeed() {
+        FakeScanner scanner;
+        FakePointer pointer;
+        scanner.result = windowWith({});
+        scanner.result.cursorKnown = true;
+        scanner.result.cursor = QPoint(300, 300);
+        Backend backend(Backend::Scroll, &scanner, &pointer);
+        backend.start();
+        for (int i = 0; i < 40; ++i)
+            backend.key(Qt::Key_J, "j", Qt::NoModifier);
+        QCOMPARE(pointer.log.first(), QString("scroll 0,1"));
+        QCOMPARE(pointer.log.at(8), QString("scroll 0,2"));
+        // And no faster than four notches at a time.
+        QCOMPARE(pointer.log.last(), QString("scroll 0,4"));
+        // Another key starts over.
+        backend.key(Qt::Key_K, "k", Qt::NoModifier);
+        QCOMPARE(pointer.log.last(), QString("scroll 0,-1"));
+    }
+
     void scrollLeavesAPointerThatIsAlreadyThere() {
         FakeScanner scanner;
         FakePointer pointer;

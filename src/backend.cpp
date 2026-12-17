@@ -12,6 +12,8 @@ constexpr int kNotchPixels = 100;
 // Browsers cap one wheel event at about a screenful, so the ends of a page
 // are reached by many of them.
 constexpr int kTurnsToTheEnd = 150;
+// Presses of one key closer together than this are it being held down.
+constexpr int kHeldWithinMs = 150, kRepeatsPerGear = 8;
 // A grid cell is about this big, and a window has at most this many each
 // way, so two keys name any cell.
 constexpr int kCellWidth = 150, kCellHeight = 100, kMaxCells = 14;
@@ -269,11 +271,18 @@ void Backend::scrollKey(int key, int modifiers) {
         for (int i = 0; i < kTurnsToTheEnd; ++i)
             m_pointer->scroll(0, direction * page * 2);
     };
+    // Held down, a key repeats many times a second; each stretch of
+    // repeats turns the wheel a notch more, up to four at a time.
+    const bool held = key == m_heldKey && m_sinceScroll.isValid() && m_sinceScroll.elapsed() < kHeldWithinMs;
+    m_heldFor = held ? m_heldFor + 1 : 0;
+    m_heldKey = key;
+    m_sinceScroll.restart();
+    const int step = 1 + qMin(m_heldFor / kRepeatsPerGear, 3);
     switch (key) {
-    case Qt::Key_J: case Qt::Key_Down: m_pointer->scroll(0, 1); break;
-    case Qt::Key_K: case Qt::Key_Up: m_pointer->scroll(0, -1); break;
-    case Qt::Key_H: case Qt::Key_Left: m_pointer->scroll(-1, 0); break;
-    case Qt::Key_L: case Qt::Key_Right: m_pointer->scroll(1, 0); break;
+    case Qt::Key_J: case Qt::Key_Down: m_pointer->scroll(0, step); break;
+    case Qt::Key_K: case Qt::Key_Up: m_pointer->scroll(0, -step); break;
+    case Qt::Key_H: case Qt::Key_Left: m_pointer->scroll(-step, 0); break;
+    case Qt::Key_L: case Qt::Key_Right: m_pointer->scroll(step, 0); break;
     case Qt::Key_D: case Qt::Key_PageDown: m_pointer->scroll(0, page); break;
     case Qt::Key_U: case Qt::Key_PageUp: m_pointer->scroll(0, -page); break;
     case Qt::Key_G: toTheEnd(modifiers & Qt::ShiftModifier ? 1 : -1); break;

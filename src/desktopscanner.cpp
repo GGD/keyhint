@@ -57,7 +57,7 @@ QList<QRect> seen(const QImage &shot, const QRect &origin, const QRect &area, bo
     const QRect pixels(qRound(local.x() * scale), qRound(local.y() * scale), qRound(local.width() * scale),
                        qRound(local.height() * scale));
     QList<QRect> targets;
-    for (const QRect &found : detectTargets(shot.copy(pixels), dense)) {
+    for (const QRect &found : detectTargets(shot.copy(pixels), dense, scale)) {
         targets << QRect(qRound(found.x() / scale) + area.x(), qRound(found.y() / scale) + area.y(),
                          qRound(found.width() / scale), qRound(found.height() / scale));
     }

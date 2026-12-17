@@ -81,12 +81,17 @@ Window {
             width: modelData.width
             height: modelData.height
 
-            // A grid cell shows its edges, so it is clear what a label covers.
+            // A grid cell shows its edges, so it is clear what a label
+            // covers; so does each hint still in the running once typing
+            // has begun, when there are few enough to take in.
             Rectangle {
-                visible: backend.grid
+                objectName: "outline"
+                visible: backend.grid || backend.typed !== ""
                 anchors.fill: parent
+                anchors.margins: backend.grid ? 0 : -2
+                radius: backend.grid ? 0 : Math.min(4, theme.radius)
                 color: "transparent"
-                border.color: Qt.alpha(theme.accent, 0.45)
+                border.color: Qt.alpha(theme.accent, backend.grid ? 0.45 : 0.9)
             }
 
             Rectangle {

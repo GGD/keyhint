@@ -1,5 +1,6 @@
 #pragma once
 
+#include <QElapsedTimer>
 #include <QObject>
 #include <QRect>
 #include <QStringList>
@@ -81,4 +82,7 @@ private:
     QString m_problem;
     QTimer m_giveUp;
     bool m_done = false;
+    // A scroll key held down picks up speed.
+    int m_heldKey = 0, m_heldFor = 0;
+    QElapsedTimer m_sinceScroll;
 };

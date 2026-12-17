@@ -38,7 +38,7 @@ In scroll mode:
 
 | Key         | Action                |
 | ----------- | --------------------- |
-| `j` / `k`   | Down / up             |
+| `j` / `k`   | Down / up (faster while held) |
 | `h` / `l`   | Left / right          |
 | `d` / `u`   | Half a window         |
 | `g` / `G`   | Top / bottom          |

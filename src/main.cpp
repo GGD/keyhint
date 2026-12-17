@@ -208,8 +208,13 @@ int main(int argc, char *argv[]) {
     });
     // Destroying the surface, rather than hiding it, puts the request on
     // the wire ahead of the click that follows.
-    QObject::connect(&backend, &Backend::dismiss, window, &QWindow::destroy);
-    QObject::connect(&backend, &Backend::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
+    // The offscreen look and the preview end by saving their picture, never
+    // by a key: a look that quit early would be started again on the real
+    // screen by the tool that asked for it.
+    if (!demo && !preview) {
+        QObject::connect(&backend, &Backend::dismiss, window, &QWindow::destroy);
+        QObject::connect(&backend, &Backend::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
+    }
 
     if (demo) {
         const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
