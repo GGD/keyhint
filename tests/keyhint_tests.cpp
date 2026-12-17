@@ -346,6 +346,34 @@ private slots:
         }
     }
 
+    void thingsGrownTogetherComeApart() {
+        // A chat message: a picture, a name beside it, a link under the name.
+        QImage image(600, 120, QImage::Format_RGB32);
+        image.fill(QColor("#1a1d21"));
+        QPainter painter(&image);
+        painter.fillRect(QRect(20, 30, 40, 40), QColor("#e8a33d"));
+        painter.fillRect(QRect(30, 40, 12, 12), QColor("#202020"));
+        QFont font;
+        font.setPixelSize(15);
+        font.setBold(true);
+        painter.setFont(font);
+        painter.setPen(QColor("#f0f0f0"));
+        painter.drawText(QPoint(72, 45), "Somebody");
+        font.setBold(false);
+        painter.setFont(font);
+        painter.setPen(QColor("#1d9bd1"));
+        painter.drawText(QPoint(72, 66), "app.example.com/developers/console");
+        const int linkWidth = QFontMetrics(font).horizontalAdvance("app.example.com/developers/console");
+        painter.end();
+
+        const QList<QRect> found = detectTargets(image);
+        const QRect link(72, 50, linkWidth, 22);
+        QVERIFY2(std::any_of(found.cbegin(), found.cend(), [&](const QRect &rect) {
+            return link.adjusted(-3, -3, 3, 3).contains(rect) && rect.width() > linkWidth * 0.8;
+        }), "the link under the name has no target of its own");
+        QVERIFY(found.size() >= 3);
+    }
+
     void addressesAreFoundAmongWordsRead() {
         const QByteArray tsv =
             "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"

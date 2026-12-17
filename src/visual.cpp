@@ -17,6 +17,9 @@ enum : uchar { Faint = 1, Clear = 2, Filled = 4 };
 // Anything this big both ways is a picture, and what is found inside one is
 // its content, not a control.
 constexpr int kPictureSide = 150;
+// A grown-together shape is at least this big, and comes apart at gaps
+// at least this wide.
+constexpr int kTallerThanALine = 30, kWiderThanAnIcon = 60, kColumnGap = 8, kRowGap = 2;
 // A straight edge longer than this is a border or a divider, not a glyph.
 constexpr int kLongestStroke = 48;
 // Gaps this small are closed, so the letters of a label become one shape
@@ -257,6 +260,58 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
             continue;
         shapes << rect;
     }
+    // A shape taller than a line of text and wider than an icon may be
+    // several things grown together: a picture beside a name with a link
+    // under it. It comes apart where a clear gap runs through it, first
+    // between columns, then between the rows of each.
+    const auto inked = [&](const QRect &area, bool columns) {
+        // Stretches of `area` with ink in them, along x or along y.
+        QList<QPair<int, int>> runs;
+        const int length = columns ? area.width() : area.height(), gap = scaled(columns ? kColumnGap : kRowGap);
+        int start = -1, last = -1;
+        for (int i = 0; i <= length; ++i) {
+            bool ink = false;
+            if (i < length) {
+                const int span = columns ? area.height() : area.width();
+                for (int j = 0; j < span && !ink; ++j) {
+                    const int x = area.x() + (columns ? i : j), y = area.y() + (columns ? j : i);
+                    const uchar value = edge[size_t(y) * width + x];
+                    ink = value == Clear || value == Faint;
+                }
+            }
+            if (ink) {
+                if (start < 0)
+                    start = i;
+                last = i;
+            }
+            if (start >= 0 && (i == length || i - last >= gap)) {
+                runs << qMakePair(start, last);
+                start = -1;
+            }
+        }
+        return runs;
+    };
+    for (qsizetype i = shapes.size() - 1; i >= 0; --i) {
+        const QRect whole = shapes[i];
+        if (dense || whole.height() <= scaled(kTallerThanALine) || whole.width() <= scaled(kWiderThanAnIcon))
+            continue;
+        QList<QRect> pieces;
+        for (const auto &[left, right] : inked(whole, true)) {
+            const QRect column(whole.x() + left, whole.y(), right - left + 1, whole.height());
+            for (const auto &[top, bottom] : inked(column, false)) {
+                const QRect piece(column.x(), column.y() + top, column.width(), bottom - top + 1);
+                if (piece.width() >= minSide && piece.height() >= minSide)
+                    pieces << piece;
+            }
+        }
+        if (pieces.size() > 1) {
+            shapes.removeAt(i);
+            shapes += pieces;
+        }
+    }
+    std::sort(shapes.begin(), shapes.end(), [](const QRect &a, const QRect &b) {
+        return a.y() != b.y() ? a.y() < b.y() : a.x() < b.x();
+    });
     shapes.removeIf([&](const QRect &shape) {
         return std::any_of(pictures.cbegin(), pictures.cend(),
                            [&](const QRect &picture) { return picture.contains(shape.center()); });
