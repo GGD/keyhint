@@ -17,14 +17,24 @@ enum : uchar { Faint = 1, Clear = 2, Filled = 4 };
 // Anything this big both ways is a picture, and what is found inside one is
 // its content, not a control.
 constexpr int kPictureSide = 150;
-// A grown-together shape is at least this big, and comes apart at gaps
-// at least this wide.
-constexpr int kTallerThanALine = 30, kWiderThanAnIcon = 60, kColumnGap = 8, kRowGap = 2;
 // A straight edge longer than this is a border or a divider, not a glyph.
 constexpr int kLongestStroke = 48;
-// Gaps this small are closed, so the letters of a label become one shape
-// while two buttons side by side stay two.
-constexpr int kJoinAcross = 14, kJoinAcrossDense = 7, kJoinDown = 3;
+// Detection goes in two steps. First the smallest things: a word, an
+// icon, a picture, each the ink that is this close together.
+constexpr int kGlueAcross = 3, kGlueDown = 3;
+// Then those are put together as a reader would: things on one line, this
+// near each other, and of a size (a word and the next word, an icon and its
+// label). A picture beside a name is not of a size with it and stays
+// apart; so do two lines, which are not on one line.
+constexpr int kJoinAcross = 14, kJoinAcrossDense = 7;
+// Anything up to this tall is of a size with a line of text.
+constexpr int kLineHeight = 24;
+// Two lines set so tightly that their letters touch show as one thing
+// taller than this with an empty band through its middle.
+constexpr int kTallerThanALine = 26;
+// What is left of an outline once its long straight parts are gone: rounded
+// corners no bigger than this, short sides no thicker than half of it.
+constexpr int kCornerSide = 14;
 // What is kept: bigger than a speck, smaller than a picture or a paragraph.
 constexpr int kMinSide = 7, kMaxWidth = 420, kMaxHeight = 150;
 constexpr int kMostTargets = 600;
@@ -131,7 +141,8 @@ int find(std::vector<int> &parent, int i) {
 
 QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList<QRect> *sentences) {
     const auto scaled = [scale](int units) { return qMax(1, qRound(units * scale)); };
-    const int joinAcross = scaled(dense ? kJoinAcrossDense : kJoinAcross), joinDown = scaled(kJoinDown);
+    const int joinAcross = scaled(dense ? kJoinAcrossDense : kJoinAcross);
+    const int glueAcross = scaled(kGlueAcross), glueDown = scaled(kGlueDown);
     const int longestStroke = scaled(kLongestStroke), minSide = scaled(kMinSide);
     const int maxWidth = scaled(kMaxWidth), maxHeight = scaled(kMaxHeight);
     const int sameSentence = scaled(kSameSentence), pictureSide = scaled(kPictureSide);
@@ -152,6 +163,7 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
         }
     }
 
+    std::vector<uchar> strokeEnd(size_t(width) * height, 0);
     // Long straight strokes go: the outlines of panels, fields, and
     // buttons, which would otherwise tie everything inside them together.
     for (int y = 0; y < height; ++y) {
@@ -160,8 +172,10 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
             int end = x;
             while (end < width && row[end])
                 ++end;
-            if (end - x > longestStroke)
+            if (end - x > longestStroke) {
                 std::fill(row + x, row + end, 0);
+                strokeEnd[size_t(y) * width + x] = strokeEnd[size_t(y) * width + end - 1] = 1;
+            }
             x = end + 1;
         }
     }
@@ -170,21 +184,23 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
             int end = y;
             while (end < height && edge[size_t(end) * width + x])
                 ++end;
-            if (end - y > longestStroke)
+            if (end - y > longestStroke) {
                 for (int i = y; i < end; ++i)
                     edge[size_t(i) * width + x] = 0;
+                strokeEnd[size_t(y) * width + x] = strokeEnd[size_t(end - 1) * width + x] = 1;
+            }
             y = end + 1;
         }
     }
 
-    // Close small gaps, across and then down.
+    // The smallest things: close the gaps inside a word or an icon.
     for (int y = 0; y < height; ++y) {
         uchar *row = &edge[size_t(y) * width];
         int last = -1;
         for (int x = 0; x < width; ++x) {
             if (!row[x])
                 continue;
-            if (last >= 0 && x - last > 1 && x - last <= joinAcross)
+            if (last >= 0 && x - last > 1 && x - last <= glueAcross)
                 std::fill(row + last + 1, row + x, uchar(Filled));
             last = x;
         }
@@ -194,7 +210,7 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
         for (int y = 0; y < height; ++y) {
             if (!edge[size_t(y) * width + x])
                 continue;
-            if (last >= 0 && y - last > 1 && y - last <= joinDown)
+            if (last >= 0 && y - last > 1 && y - last <= glueDown)
                 for (int i = last + 1; i < y; ++i)
                     edge[size_t(i) * width + x] = Filled;
             last = y;
@@ -226,6 +242,7 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
 
     struct Box {
         int left = INT_MAX, top = INT_MAX, right = -1, bottom = -1, pixels = 0, clear = 0;
+        QRect rect() const { return QRect(QPoint(left, top), QPoint(right, bottom)); }
     };
     std::vector<Box> boxes(parent.size());
     for (int y = 0; y < height; ++y) {
@@ -243,71 +260,114 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
         }
     }
 
-    QList<QRect> shapes, pictures;
-    for (const Box &box : boxes) {
+    QList<QRect> pictures;
+    std::vector<Box> things;
+    for (size_t id = 0; id < boxes.size(); ++id) {
+        const Box &box = boxes[id];
+        if (box.right < 0)
+            continue;
+        const QRect rect = box.rect();
+        if (rect.width() > pictureSide && rect.height() > pictureSide) {
+            if (box.clear >= 3)
+                pictures << rect;
+            continue;
+        }
+        // What is left of an outline whose long straight parts went above:
+        // its corners, and a side too short to have gone with them. They
+        // are small or thin, and they touch where a stroke ended.
+        if ((rect.width() <= scaled(kCornerSide) && rect.height() <= scaled(kCornerSide))
+            || qMin(rect.width(), rect.height()) <= scaled(kCornerSide) / 2) {
+            const QRect around = rect.adjusted(-2, -2, 2, 2).intersected(QRect(0, 0, width, height));
+            bool corner = false;
+            for (int y = around.top(); y <= around.bottom() && !corner; ++y)
+                for (int x = around.left(); x <= around.right() && !corner; ++x)
+                    corner = strokeEnd[size_t(y) * width + x];
+            if (corner)
+                continue;
+        }
+        // Two tightly set lines whose letters touch: apart again at the
+        // emptiest row between them, if it is all but empty.
+        if (rect.height() > scaled(kTallerThanALine) && !dense) {
+            std::vector<int> inked(size_t(rect.height()), 0), sharp(size_t(rect.height()), 0);
+            for (int y = rect.top(); y <= rect.bottom(); ++y) {
+                for (int x = rect.left(); x <= rect.right(); ++x) {
+                    const size_t at = size_t(y) * width + x;
+                    if (label[at] < 0 || find(parent, label[at]) != int(id) || edge[at] == Filled)
+                        continue;
+                    ++inked[size_t(y - rect.top())];
+                    sharp[size_t(y - rect.top())] += edge[at] == Clear;
+                }
+            }
+            std::vector<int> sorted = inked;
+            std::nth_element(sorted.begin(), sorted.begin() + sorted.size() / 2, sorted.end());
+            const int usual = sorted[sorted.size() / 2];
+            const int from = rect.height() / 5, to = rect.height() - rect.height() / 5;
+            const int emptiest = int(std::min_element(inked.begin() + from, inked.begin() + to) - inked.begin());
+            if (inked[size_t(emptiest)] * 5 <= usual) {
+                Box upper{box.left, box.top, box.right, box.top + emptiest - 1, 0, 0};
+                Box lower{box.left, box.top + emptiest + 1, box.right, box.bottom, 0, 0};
+                for (int i = 0; i < rect.height(); ++i) {
+                    Box &half = i < emptiest ? upper : lower;
+                    half.pixels += inked[size_t(i)];
+                    half.clear += sharp[size_t(i)];
+                }
+                things.push_back(upper);
+                things.push_back(lower);
+                continue;
+            }
+        }
+        things.push_back(box);
+    }
+
+    // Put together what belongs together on a line.
+    std::sort(things.begin(), things.end(), [](const Box &a, const Box &b) { return a.left < b.left; });
+    std::vector<int> group(things.size());
+    std::iota(group.begin(), group.end(), 0);
+    const int lineHeight = scaled(kLineHeight);
+    const auto onOneLine = [lineHeight](const QRect &a, const QRect &b) {
+        const int shared = qMin(a.bottom(), b.bottom()) - qMax(a.top(), b.top()) + 1;
+        const int small = qMin(a.height(), b.height()), big = qMax(a.height(), b.height());
+        return shared * 2 >= small && (big <= small * 2 || big <= lineHeight);
+    };
+    for (size_t i = 0; i < things.size(); ++i) {
+        const QRect a = things[i].rect();
+        for (size_t j = i + 1; j < things.size() && things[j].left <= a.right() + joinAcross; ++j) {
+            const QRect b = things[j].rect();
+            // What lies inside a thing is part of it: the face in a
+            // picture, the strokes of an icon. Not so for something too
+            // big to be a target itself, which is a frame around others.
+            const auto holds = [&](const QRect &outer, const QRect &inner) {
+                return outer.width() <= maxWidth && outer.height() <= maxHeight && outer.contains(inner);
+            };
+            if (onOneLine(a, b) || holds(a, b) || holds(b, a)) {
+                const int x = find(group, int(i)), y = find(group, int(j));
+                group[size_t(qMax(x, y))] = qMin(x, y);
+            }
+        }
+    }
+    std::vector<Box> joined(things.size());
+    for (size_t i = 0; i < things.size(); ++i) {
+        Box &whole = joined[size_t(find(group, int(i)))];
+        whole.left = qMin(whole.left, things[i].left);
+        whole.top = qMin(whole.top, things[i].top);
+        whole.right = qMax(whole.right, things[i].right);
+        whole.bottom = qMax(whole.bottom, things[i].bottom);
+        whole.pixels += things[i].pixels;
+        whole.clear += things[i].clear;
+    }
+
+    QList<QRect> shapes;
+    for (const Box &box : joined) {
         // Faint all through: grain, a gradient, a shadow.
         if (box.right < 0 || box.clear < 3)
             continue;
-        const QRect rect(QPoint(box.left, box.top), QPoint(box.right, box.bottom));
-        if (rect.width() > pictureSide && rect.height() > pictureSide) {
-            pictures << rect;
-            continue;
-        }
+        const QRect rect = box.rect();
         if (rect.width() < minSide || rect.height() < minSide || rect.height() > maxHeight)
             continue;
         // A shape that barely fills its box is a stray corner or a thin arc.
         if (box.pixels * 6 < rect.width() * rect.height() && box.pixels < 40 * scale * scale)
             continue;
         shapes << rect;
-    }
-    // A shape taller than a line of text and wider than an icon may be
-    // several things grown together: a picture beside a name with a link
-    // under it. It comes apart where a clear gap runs through it, first
-    // between columns, then between the rows of each.
-    const auto inked = [&](const QRect &area, bool columns) {
-        // Stretches of `area` with ink in them, along x or along y.
-        QList<QPair<int, int>> runs;
-        const int length = columns ? area.width() : area.height(), gap = scaled(columns ? kColumnGap : kRowGap);
-        int start = -1, last = -1;
-        for (int i = 0; i <= length; ++i) {
-            bool ink = false;
-            if (i < length) {
-                const int span = columns ? area.height() : area.width();
-                for (int j = 0; j < span && !ink; ++j) {
-                    const int x = area.x() + (columns ? i : j), y = area.y() + (columns ? j : i);
-                    const uchar value = edge[size_t(y) * width + x];
-                    ink = value == Clear || value == Faint;
-                }
-            }
-            if (ink) {
-                if (start < 0)
-                    start = i;
-                last = i;
-            }
-            if (start >= 0 && (i == length || i - last >= gap)) {
-                runs << qMakePair(start, last);
-                start = -1;
-            }
-        }
-        return runs;
-    };
-    for (qsizetype i = shapes.size() - 1; i >= 0; --i) {
-        const QRect whole = shapes[i];
-        if (dense || whole.height() <= scaled(kTallerThanALine) || whole.width() <= scaled(kWiderThanAnIcon))
-            continue;
-        QList<QRect> pieces;
-        for (const auto &[left, right] : inked(whole, true)) {
-            const QRect column(whole.x() + left, whole.y(), right - left + 1, whole.height());
-            for (const auto &[top, bottom] : inked(column, false)) {
-                const QRect piece(column.x(), column.y() + top, column.width(), bottom - top + 1);
-                if (piece.width() >= minSide && piece.height() >= minSide)
-                    pieces << piece;
-            }
-        }
-        if (pieces.size() > 1) {
-            shapes.removeAt(i);
-            shapes += pieces;
-        }
     }
     std::sort(shapes.begin(), shapes.end(), [](const QRect &a, const QRect &b) {
         return a.y() != b.y() ? a.y() < b.y() : a.x() < b.x();
@@ -335,9 +395,11 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
             for (int next : std::as_const(order)) {
                 if (strung[next] || next == start || shapes[next].x() < reach.x())
                     continue;
-                const QRect &shape = shapes[next];
-                const int shared = qMin(reach.bottom(), shape.bottom()) - qMax(reach.top(), shape.top());
-                if (shape.x() - reach.right() <= sameSentence && shared * 2 > qMin(reach.height(), shape.height())) {
+                // The next piece of a sentence is on the line of the piece
+                // before it and of a size with it, as words are. A picture
+                // beside the text is neither, and starts no sentence.
+                const QRect &shape = shapes[next], &before = shapes[line.last()];
+                if (shape.x() - reach.right() <= sameSentence && onOneLine(before, shape)) {
                     line << next;
                     reach = reach.united(shape);
                 }

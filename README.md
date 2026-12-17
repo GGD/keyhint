@@ -62,9 +62,13 @@ Two places, merged:
   the same one screen readers use. GTK and Qt answer on it as they are;
   Chromium and Electron only describe their pages when started with
   `--force-renderer-accessibility`. These labels sit exactly on controls.
-- **What can be seen**, in a picture of the screen taken with `grim`: runs of
-  text and icons. This is what makes it work in every window (a terminal, an
-  Electron app, a canvas) and on the bar, with nothing to set up. Running
+- **What can be seen**, in a picture of the screen taken with `grim`. The
+  smallest things are found first (a word, an icon, a picture), then put
+  together as a reader would: things on one line, near each other and of a
+  size, are one target, so an icon joins its label while a picture beside a
+  name, or the line under it, stays its own. This is what makes it work in
+  every window (a terminal, an Electron app, a canvas) and on the bar, with
+  nothing to set up. Running
   text (a paragraph, a terminal's output) is left alone, except for the
   links in it, which are told from the words around them by their colour.
   An address written out like any other word (`https://…` in a terminal) is
