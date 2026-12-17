@@ -1,0 +1,26 @@
+# Maintainer: GaDii Jian <ggd747 at gmail dot com>
+pkgname=keyhint
+pkgver=0.1.0
+pkgrel=1
+pkgdesc="Click and scroll any window from the keyboard, on Hyprland and sway"
+arch=('x86_64' 'aarch64')
+url="https://github.com/GGD/keyhint"
+license=('MIT')
+depends=('qt6-base' 'qt6-declarative' 'layer-shell-qt' 'at-spi2-core' 'wayland' 'grim')
+makedepends=('cmake')
+optdepends=('tesseract-data-eng: find addresses written out as plain text')
+source=("$pkgname-$pkgver.tar.gz::$url/archive/refs/tags/v$pkgver.tar.gz")
+sha256sums=('SKIP')
+
+build() {
+  cmake -S "$pkgname-$pkgver" -B build -DCMAKE_BUILD_TYPE=Release -DCMAKE_INSTALL_PREFIX=/usr
+  cmake --build build
+}
+
+check() {
+  QT_QPA_PLATFORM=offscreen ctest --test-dir build --output-on-failure
+}
+
+package() {
+  DESTDIR="$pkgdir" cmake --install build
+}

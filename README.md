@@ -15,20 +15,21 @@ desktop; see [What it needs](#what-it-needs).
 ## Install
 
 ```
-git clone https://github.com/GGD/keyhint
-cd keyhint
-bin/build
-cmake --install build --prefix ~/.local
+curl -fsSL https://raw.githubusercontent.com/GGD/keyhint/master/install.sh | bash
 ```
 
-Everything it builds against is part of Omarchy already. Then bind it, in
-`~/.config/hypr/bindings.lua`:
+That installs what it builds with (all of it part of Omarchy already),
+builds keyhint into `~/.local/bin`, and adds its three keys to
+`~/.config/hypr/bindings.lua`, after copying that file aside:
 
-```lua
-o.bind("SUPER + SEMICOLON", "Keyhint", "keyhint hint")
-o.bind("SUPER + SHIFT + SEMICOLON", "Keyhint grid", "keyhint grid")
-o.bind("SUPER + APOSTROPHE", "Keyhint scroll", "keyhint scroll")
-```
+| Key                   | Does                          |
+| --------------------- | ----------------------------- |
+| `Super` + `;`         | Labels what can be clicked    |
+| `Super` + `Shift` + `;` | Labels a grid over the window |
+| `Super` + `'`         | Scrolls                       |
+
+Run it again to update. To do it by hand: clone, `bin/build`,
+`cmake --install build --prefix ~/.local`, then `keyhint setup` for the keys.
 
 ## Modes
 
@@ -40,6 +41,7 @@ o.bind("SUPER + APOSTROPHE", "Keyhint scroll", "keyhint scroll")
 | `keyhint targets`| Prints what `keyhint` would label (`--json`, `--window <address>`)   |
 | `keyhint preview shot.png` | Saves a picture of the screen with the hints drawn on it, touching nothing |
 | `keyhint check`  | Says what it has to work with, and how the focused window describes itself |
+| `keyhint setup`  | Adds the key bindings to your Omarchy, Hyprland, or sway config |
 
 The bar above the windows is labelled along with the focused window. The
 grid, on its own key, reaches any point no label landed on.
@@ -70,21 +72,10 @@ In scroll mode:
 
 ## Other desktops
 
-Hyprland without Omarchy, in `~/.config/hypr/hyprland.conf`:
-
-```
-bind = SUPER, semicolon, exec, keyhint hint
-bind = SUPER SHIFT, semicolon, exec, keyhint grid
-bind = SUPER, apostrophe, exec, keyhint scroll
-```
-
-sway, in `~/.config/sway/config`:
-
-```
-bindsym $mod+semicolon exec keyhint hint
-bindsym $mod+Shift+semicolon exec keyhint grid
-bindsym $mod+apostrophe exec keyhint scroll
-```
+The same install line works on any Hyprland or sway desktop: on Arch it
+installs what is missing, elsewhere it lists what is needed. `keyhint
+setup` writes to `hyprland.conf` or sway's `config` there. A package for
+the AUR is in `packaging/aur`.
 
 Without Omarchy's theme it uses a dark palette of its own, and English.
 

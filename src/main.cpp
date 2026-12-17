@@ -21,6 +21,8 @@
 
 #include <QPainter>
 
+#include <QStandardPaths>
+#include "setup.h"
 #include "accessible.h"
 #include "backend.h"
 #include "reading.h"
@@ -33,7 +35,7 @@
 
 namespace {
 
-const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json] [--window <address>] | preview <file.png> | check]\n"
+const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json] [--window <address>] | preview <file.png> | check | setup]\n"
                      "\n"
                      "  hint     Label what can be clicked in the focused window (the default)\n"
                      "  grid     Label a grid over the focused window, to reach any point in it\n"
@@ -41,7 +43,8 @@ const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json] [-
                      "  targets  Print what hint would label, without showing anything\n"
                      "  preview <file.png> [--window <address>]\n"
                      "           Save a picture of the screen with the hints drawn on it\n"
-                     "  check    Say what keyhint has to work with, and how the focused window describes itself\n";
+                     "  check    Say what keyhint has to work with, and how the focused window describes itself\n"
+                     "  setup    Add the key bindings to your Hyprland, Omarchy, or sway config\n";
 
 // What `hint` would label, for scripts and for finding out why an
 // application shows no hints. Needs no display.
@@ -80,6 +83,19 @@ int main(int argc, char *argv[]) {
     if (command == "--version") {
         puts("keyhint 0.1.0");
         return 0;
+    }
+    if (command == "setup") {
+        QCoreApplication app(argc, argv);
+        // Hyprland starts programs with its own PATH, which may not have
+        // ~/.local/bin in it, so a copy installed there is named in full.
+        const QString self = QCoreApplication::applicationFilePath();
+        const QString program = self.startsWith("/usr/") ? QString("keyhint") : self;
+        const SetupResult result = setUpBindings(QStandardPaths::writableLocation(QStandardPaths::GenericConfigLocation),
+                                                 program, qEnvironmentVariableIsSet("SWAYSOCK")
+                                                              && !qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE"));
+        for (const QString &line : result.lines)
+            puts(qPrintable(line));
+        return result.file.isEmpty() ? 1 : 0;
     }
     if (command == "check") {
         QCoreApplication app(argc, argv);

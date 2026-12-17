@@ -13,6 +13,7 @@
 #include <QTemporaryDir>
 #include <QtTest>
 
+#include "setup.h"
 #include "accessible.h"
 #include "backend.h"
 #include "compositor.h"
@@ -1040,6 +1041,57 @@ private slots:
         }
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);
+    }
+
+    void setupAddsTheBindingsOnceAndKeepsACopy() {
+        QTemporaryDir home;
+        QVERIFY(QDir(home.path()).mkpath("hypr"));
+        const auto write = [&](const QString &name, const QByteArray &text) {
+            QFile file(home.path() + "/hypr/" + name);
+            QVERIFY(file.open(QIODevice::WriteOnly));
+            file.write(text);
+        };
+        const auto read = [&](const QString &name) {
+            QFile file(home.path() + "/hypr/" + name);
+            return file.open(QIODevice::ReadOnly) ? file.readAll() : QByteArray();
+        };
+
+        // Nothing to add to: say what to add, and touch nothing.
+        SetupResult result = setUpBindings(home.path(), "keyhint", false);
+        QVERIFY(result.file.isEmpty());
+        QVERIFY(result.lines.join('\n').contains("bind = SUPER, semicolon, exec, keyhint hint"));
+
+        // Omarchy's Lua config, with no newline at its end.
+        write("hyprland.lua", "require(\"bindings\")\n");
+        write("bindings.lua", "-- mine");
+        write("bindings.conf", "# old\n");
+        result = setUpBindings(home.path(), "/home/me/.local/bin/keyhint", false);
+        QVERIFY(result.changed);
+        QVERIFY(result.file.endsWith("bindings.lua"));
+        const QByteArray lua = read("bindings.lua");
+        QVERIFY(lua.startsWith("-- mine\n"));
+        QVERIFY(lua.contains("o.bind(\"SUPER + SEMICOLON\", \"Keyhint\", \"/home/me/.local/bin/keyhint hint\")"));
+        QVERIFY(lua.contains("o.bind(\"SUPER + SHIFT + SEMICOLON\", \"Keyhint grid\", \"/home/me/.local/bin/keyhint grid\")"));
+        QCOMPARE(read("bindings.conf"), QByteArray("# old\n"));
+        const QStringList copies = QDir(home.path() + "/hypr").entryList({"bindings.lua.bak.keyhint.*"});
+        QCOMPARE(copies.size(), 1);
+        QCOMPARE(read(copies.first()), QByteArray("-- mine"));
+
+        // A second time changes nothing.
+        result = setUpBindings(home.path(), "keyhint", false);
+        QVERIFY(!result.changed);
+        QCOMPARE(read("bindings.lua"), lua);
+
+        // sway has a config of its own.
+        QVERIFY(QDir(home.path()).mkpath("sway"));
+        QFile sway(home.path() + "/sway/config");
+        QVERIFY(sway.open(QIODevice::WriteOnly));
+        sway.write("set $mod Mod4\n");
+        sway.close();
+        result = setUpBindings(home.path(), "keyhint", true);
+        QVERIFY(result.changed);
+        QVERIFY(sway.open(QIODevice::ReadOnly));
+        QVERIFY(sway.readAll().contains("bindsym $mod+Shift+semicolon exec keyhint grid"));
     }
 };
 
