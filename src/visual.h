@@ -12,6 +12,8 @@
 // of the desktop's layout (2 on a monitor scaled to 200%), so sizes mean
 // the same on every monitor. `sentences`, when asked for, takes the lines
 // of running text, which are left out of what is returned.
-// `pieces` takes every smallest thing found, kept as a target or not.
+// `pieces` takes every smallest thing found, kept as a target or not, and
+// `joined` every shape they were put together into.
 QList<QRect> detectTargets(const QImage &image, bool dense = false, double scale = 1,
-                           QList<QRect> *sentences = nullptr, QList<QRect> *pieces = nullptr);
+                           QList<QRect> *sentences = nullptr, QList<QRect> *pieces = nullptr,
+                           QList<QRect> *joined = nullptr);

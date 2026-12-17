@@ -29,6 +29,8 @@ struct Walk {
 constexpr int kDeadlineMs = 1200;
 // How long a window that has just been woken gets to describe itself.
 constexpr int kWakeMs = 150;
+// How many windows of one application are tried when none is named.
+constexpr int kMostCandidates = 5;
 constexpr int kMaxNodes = 8000;
 constexpr int kMaxChildren = 600;
 constexpr int kMaxDepth = 80;
@@ -191,8 +193,11 @@ void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
         return;
 
     const AtspiRole role = atspi_accessible_get_role(node, nullptr);
-    if (role == ATSPI_ROLE_DOCUMENT_WEB && state.page.isEmpty())
-        windowExtents(node, &state.page);
+    if (role == ATSPI_ROLE_DOCUMENT_WEB && state.page.isEmpty() && windowExtents(node, &state.page)) {
+        // A page that describes itself is described all over: what it
+        // names no control is not one, whatever it looks like.
+        state.described << QRectF(state.page).translated(-state.content.topLeft() * state.scale).toRect();
+    }
     const bool wanted = depth > 0 && enabled
                         && (clickableRole(role) || ((focusable || editable) && !containerRole(role)));
     if (wanted || (depth > 0 && plainRole(role))) {
@@ -231,43 +236,37 @@ QString nameOf(AtspiAccessible *node) {
 
 // The application's window on the bus that is the one the compositor
 // focused: the active one, else the one with its title, else the only one.
-AtspiAccessible *findWindow(AtspiAccessible *application, const QString &title) {
-    AtspiAccessible *active = nullptr, *titled = nullptr, *only = nullptr;
-    int shown = 0;
+// The windows of `application` that may be the one titled `title`: every
+// one that is showing, those named like it first, since a name is a hint
+// and no more (two windows can share one, and a browser names a window
+// after a page it no longer shows). The caller owns them; `named` says how
+// many of the first are the named ones.
+QList<AtspiAccessible *> findWindows(AtspiAccessible *application, const QString &title, int *named) {
+    QList<AtspiAccessible *> like, others;
     const int count = atspi_accessible_get_child_count(application, nullptr);
     for (int i = 0; i < count; ++i) {
         AtspiAccessible *window = atspi_accessible_get_child_at_index(application, i, nullptr);
         if (!window)
             continue;
         AtspiStateSet *states = atspi_accessible_get_state_set(window);
-        const bool isActive = atspi_state_set_contains(states, ATSPI_STATE_ACTIVE);
         const bool isShown = atspi_state_set_contains(states, ATSPI_STATE_SHOWING);
         g_object_unref(states);
-        if (isActive && !active)
-            active = static_cast<AtspiAccessible *>(g_object_ref(window));
         // The compositor's title and the name on the bus are the same
         // text or one a cut of the other: a browser's page has its title
         // with the browser's own name after it.
         const QString name = nameOf(window);
-        const bool same = !title.isEmpty() && !name.isEmpty() && (name.startsWith(title) || title.startsWith(name));
-        if (same && (!titled || name == title)) {
-            if (titled)
-                g_object_unref(titled);
-            titled = static_cast<AtspiAccessible *>(g_object_ref(window));
-        }
-        if (isShown && ++shown == 1)
-            only = static_cast<AtspiAccessible *>(g_object_ref(window));
-        g_object_unref(window);
+        if (!title.isEmpty() && !name.isEmpty() && (name.startsWith(title) || title.startsWith(name)))
+            like << window;
+        else if (isShown)
+            others << window;
+        else
+            g_object_unref(window);
     }
-    // A title match beats "active": an application with two windows can
-    // leave the flag on the one that lost the keyboard.
-    AtspiAccessible *found = titled ? titled : active ? active : shown == 1 ? only : nullptr;
-    if (found)
-        g_object_ref(found);
-    for (AtspiAccessible *candidate : {active, titled, only})
-        if (candidate)
-            g_object_unref(candidate);
-    return found;
+    *named = int(qMin(like.size(), qsizetype(kMostCandidates)));
+    const QList<AtspiAccessible *> all = like + others;
+    for (AtspiAccessible *window : all.mid(kMostCandidates))
+        g_object_unref(window);
+    return all.mid(0, kMostCandidates);
 }
 
 } // namespace
@@ -295,8 +294,9 @@ void wake(AtspiAccessible *window) {
     }
 }
 
-AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSize &size) {
-    AccessibleScan scan;
+QList<AccessibleScan> describeWindow(qint64 pid, const QString &title, const QSize &size,
+                                     const std::function<bool(const AccessibleScan &)> &settles) {
+    QList<AccessibleScan> scans;
 
     // libatspi dispatches on a GLib main context; one of its own keeps it
     // off the GUI thread's, where Qt runs GLib's default context.
@@ -304,18 +304,15 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
     atspi_set_main_context(context);
     // The caller has checked that the bus answers; without one, libatspi aborts.
     if (!atspi_get_a11y_bus())
-        return scan;
+        return scans;
     atspi_init();
     atspi_set_timeout(400, 1500);
-    scan.reachable = true;
 
-    Walk state;
-    state.bounds = QRect(QPoint(0, 0), size);
-    state.clock.start();
-
+    QElapsedTimer clock;
+    clock.start();
     AtspiAccessible *desktop = atspi_get_desktop(0);
     if (!desktop)
-        return scan;
+        return scans;
     const int applications = atspi_accessible_get_child_count(desktop, nullptr);
     for (int i = 0; i < applications; ++i) {
         AtspiAccessible *application = atspi_accessible_get_child_at_index(desktop, i, nullptr);
@@ -325,11 +322,22 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
         // whose own controls and whose pages come from different toolkits
         // registers once for each. Every one of them is walked.
         if (atspi_accessible_get_process_id(application, nullptr) == pid) {
-            if (AtspiAccessible *window = findWindow(application, title)) {
-                scan.windowFound = true;
+            int named = 0;
+            const QList<AtspiAccessible *> windows = findWindows(application, title, &named);
+            bool settled = false;
+            for (qsizetype at = 0; at < windows.size(); ++at) {
+                AtspiAccessible *window = windows[at];
+                if (settled) {
+                    g_object_unref(window);
+                    continue;
+                }
                 wake(window);
-                state.content = QRectF();
-                state.scale = 1;
+                AccessibleScan scan;
+                scan.source = i;
+                scan.titled = at < named;
+                Walk state;
+                state.bounds = QRect(QPoint(0, 0), size);
+                state.clock = clock;
                 bool placed = true;
                 QRect frame;
                 if (windowExtents(window, &frame) && !frame.isEmpty()) {
@@ -341,21 +349,21 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
                         state.scale = across;
                     else if (frame.width() < size.width() && frame.height() < size.height())
                         // A view set somewhere inside the window, which
-                        // doesn't say where: its hints would be misplaced.
+                        // doesn't say where.
                         placed = false;
                 }
-                if (placed) {
-                    walk(window, state, 0);
-                } else {
+                if (!placed) {
                     // Its page is in pixels from the view's corner on.
-                    Walk adrift;
-                    adrift.bounds = state.bounds;
-                    adrift.content = QRectF(frame.topLeft(), QSizeF(1, 1));
-                    adrift.clock.start();
-                    walk(window, adrift, 0);
-                    scan.adriftTargets += adrift.targets;
-                    scan.adriftDescribed += adrift.described;
-                    scan.adriftView = adrift.page.size();
+                    state.content = QRectF(frame.topLeft(), QSizeF(1, 1));
+                    state.scale = 1;
+                }
+                walk(window, state, 0);
+                (placed ? scan.targets : scan.adriftTargets) = tidyTargets(state.targets);
+                (placed ? scan.described : scan.adriftDescribed) = state.described;
+                scan.adriftView = placed ? QSize() : state.page.size();
+                if (!state.targets.isEmpty()) {
+                    scans << scan;
+                    settled = settles && settles(scan);
                 }
                 g_object_unref(window);
             }
@@ -363,10 +371,7 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
         g_object_unref(application);
     }
     g_object_unref(desktop);
-
-    scan.targets = tidyTargets(state.targets);
-    scan.described = state.described;
-    return scan;
+    return scans;
 }
 
 bool placeAdrift(const QList<QRect> &controls, const QList<QRect> &seen, const QSize &window, const QSize &view,

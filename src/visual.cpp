@@ -140,7 +140,7 @@ int find(std::vector<int> &parent, int i) {
 } // namespace
 
 QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList<QRect> *sentences,
-                           QList<QRect> *pieces) {
+                           QList<QRect> *pieces, QList<QRect> *wholes) {
     const auto scaled = [scale](int units) { return qMax(1, qRound(units * scale)); };
     const int joinAcross = scaled(dense ? kJoinAcrossDense : kJoinAcross);
     const int glueAcross = scaled(kGlueAcross), glueDown = scaled(kGlueDown);
@@ -382,6 +382,9 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList
         return std::any_of(pictures.cbegin(), pictures.cend(),
                            [&](const QRect &picture) { return picture.contains(shape.center()); });
     });
+
+    if (wholes)
+        *wholes = shapes;
 
     // Running text is not something to click: a sentence, a paragraph, a
     // terminal's output. It shows as shapes strung closely along one line

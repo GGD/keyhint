@@ -28,6 +28,8 @@ public:
         QList<QRect> plain;
         // Every smallest thing seen, in layout coordinates.
         QList<QRect> pieces;
+        // And everything they join up into, running text included.
+        QList<QRect> joined;
         double scale = 1;
         QPoint origin;
     };

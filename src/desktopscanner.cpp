@@ -5,10 +5,12 @@
 #include <QDBusPendingCall>
 #include <QDBusReply>
 #include <QDBusVariant>
+#include <QHash>
 #include <QImage>
 #include <QLocalSocket>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QSettings>
 #include <QStandardPaths>
 #include <QThread>
 
@@ -56,6 +58,81 @@ QImage captureWindow(const QString &handle) {
     return QImage::fromData(grim.readAllStandardOutput(), "PPM");
 }
 
+// What one of the window's descriptions comes to once it is known where it
+// lies: its controls and its plain text, relative to the window.
+struct Told {
+    QList<QRect> targets, plain;
+    double agreed = 0;
+};
+
+// Of the descriptions the bus gave for a window, those to go by: for each
+// of the process's applications, the one that agrees best with the picture,
+// by the share of its controls that have something seen in them. An
+// application with one window is taken at its word; with several, the
+// winner has to be mostly right, or none of them is this window. A view
+// that doesn't say where it is has to be placed by the picture first.
+QList<Told> believed(const QList<AccessibleScan> &scans, const QList<QRect> &pieces, const QSize &window, double scale,
+                     const QString &kind) {
+    const auto inLayout = [scale](const QRect &r) {
+        return QRect(qRound(r.x() / scale), qRound(r.y() / scale), qRound(r.width() / scale), qRound(r.height() / scale));
+    };
+    QHash<int, Told> best;
+    QHash<int, int> rivals;
+    for (const AccessibleScan &scan : scans)
+        ++rivals[scan.source];
+    for (const AccessibleScan &scan : scans) {
+        Told told;
+        if (!scan.adriftTargets.isEmpty()) {
+            QList<QRect> controls;
+            for (const QRect &rect : scan.adriftTargets)
+                controls << inLayout(rect);
+            // Its text is laid on the picture along with its controls:
+            // a page may have few controls, but hardly ever no words.
+            QList<QRect> marks = controls;
+            for (const QRect &rect : scan.adriftDescribed)
+                marks << inLayout(rect);
+            // Where an application puts its view is a matter of its
+            // layout, the same for every page shown in it. So a place the
+            // picture has once made plain is remembered, for the pages
+            // (a game, a video, a blank one) that give it nothing to go on.
+            const QSize view = inLayout(QRect(QPoint(), scan.adriftView)).size();
+            const QString layout = QString("%1/%2x%3/%4x%5").arg(kind).arg(window.width()).arg(window.height())
+                                       .arg(view.width()).arg(view.height());
+            QSettings remembered(QStandardPaths::writableLocation(QStandardPaths::GenericCacheLocation) + "/keyhint/views.ini",
+                                 QSettings::IniFormat);
+            QPoint shift;
+            if (placeAdrift(marks, pieces, window, view, &shift)) {
+                if (!kind.isEmpty() && remembered.value(layout).toPoint() != shift)
+                    remembered.setValue(layout, shift);
+            } else if (!kind.isEmpty() && !view.isEmpty() && remembered.contains(layout)) {
+                shift = remembered.value(layout).toPoint();
+            } else {
+                continue;
+            }
+            for (const QRect &rect : std::as_const(controls))
+                told.targets << rect.translated(shift);
+            for (const QRect &rect : scan.adriftDescribed)
+                told.plain << inLayout(rect).translated(shift);
+        } else {
+            told.targets = scan.targets;
+            told.plain = scan.described;
+        }
+        int holding = 0;
+        for (const QRect &control : std::as_const(told.targets))
+            holding += std::any_of(pieces.cbegin(), pieces.cend(), [&](const QRect &p) { return control.contains(p.center()); });
+        told.agreed = told.targets.isEmpty() ? 0 : double(holding) / told.targets.size();
+        const bool alone = rivals.value(scan.source) == 1;
+        if (!alone && told.agreed < 0.6)
+            continue;
+        // A name like the title breaks a near tie.
+        if (scan.titled)
+            told.agreed += 0.05;
+        if (!best.contains(scan.source) || told.agreed > best[scan.source].agreed)
+            best[scan.source] = told;
+    }
+    return best.values();
+}
+
 // How many written links are waited for after the hints are up: each has
 // a label kept back for it.
 constexpr int kMostRead = 12;
@@ -76,13 +153,17 @@ QList<QRect> seen(const QImage &shot, const QRect &origin, const QRect &area, bo
     const QImage part = shot.copy(pixels);
     QList<QRect> sentences;
     QList<QRect> targets;
-    QList<QRect> pieces;
-    for (const QRect &rect : detectTargets(part, dense, scale, unread ? &sentences : nullptr, unread ? &pieces : nullptr)) {
+    QList<QRect> pieces, joined;
+    for (const QRect &rect : detectTargets(part, dense, scale, unread ? &sentences : nullptr, unread ? &pieces : nullptr,
+                                           unread ? &joined : nullptr)) {
         targets << QRect(qRound(rect.x() / scale) + area.x(), qRound(rect.y() / scale) + area.y(),
                          qRound(rect.width() / scale), qRound(rect.height() / scale));
     }
     if (unread) {
-        *unread = {part, sentences, {}, {}, scale, area.topLeft()};
+        *unread = {part, sentences, {}, {}, {}, scale, area.topLeft()};
+        for (const QRect &rect : std::as_const(joined))
+            unread->joined << QRect(qRound(rect.x() / scale) + area.x(), qRound(rect.y() / scale) + area.y(),
+                                    qRound(rect.width() / scale), qRound(rect.height() / scale));
         for (const QRect &rect : std::as_const(pieces))
             unread->pieces << QRect(qRound(rect.x() / scale) + area.x(), qRound(rect.y() / scale) + area.y(),
                                     qRound(rect.width() / scale), qRound(rect.height() / scale));
@@ -119,24 +200,8 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
         return result;
     }
 
-    // What the window says about itself is exact, so it comes first.
-    AccessibleScan told;
-    if (window.valid && accessibilityBusAnswers()) {
-        // Qt only describes itself once something says it is listening,
-        // and follows the switch live. It is the one a screen reader flips.
-        QDBusMessage enable = QDBusMessage::createMethodCall("org.a11y.Bus", "/org/a11y/bus",
-                                                             "org.freedesktop.DBus.Properties", "Set");
-        enable << "org.a11y.Status" << "IsEnabled" << QVariant::fromValue(QDBusVariant(true));
-        QDBusConnection::sessionBus().call(enable, QDBus::Block, 300);
-        told = scanAccessibleWindow(window.pid, window.title, window.geometry.size());
-    }
-    QList<QRect> targets;
+    QList<QRect> targets, plain;
     Unread text;
-    for (const QRect &target : std::as_const(told.targets))
-        targets << target.translated(window.geometry.topLeft());
-    QList<QRect> plain;
-    for (const QRect &rect : std::as_const(told.described))
-        plain << rect.translated(window.geometry.topLeft());
 
     // The rest is found by looking. Bars never describe themselves, and
     // few windows describe all of themselves: a browser keeps its pages
@@ -157,27 +222,37 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
             // on a control it named, nor on what it called plain text or a
             // picture.
             const QList<QRect> looked = seen(shot, origin, window.geometry, false, &text);
-            // A view the window doesn't place is placed by what is seen.
-            QList<QRect> inWindow;
-            for (const QRect &rect : std::as_const(text.pieces))
-                inWindow << rect.translated(-window.geometry.topLeft());
-            QPoint shift;
-            if (!told.adriftTargets.isEmpty() && !shot.isNull()) {
-                const double scale = double(shot.width()) / origin.width();
-                const auto inLayout = [&](const QRect &r) {
-                    return QRect(qRound(r.x() / scale), qRound(r.y() / scale), qRound(r.width() / scale), qRound(r.height() / scale));
-                };
-                QList<QRect> controls;
-                for (const QRect &rect : std::as_const(told.adriftTargets))
-                    controls << inLayout(rect);
-                if (placeAdrift(controls, inWindow, window.geometry.size(), inLayout(QRect(QPoint(), told.adriftView)).size(), &shift)) {
-                    shift += window.geometry.topLeft();
-                    for (const QRect &rect : std::as_const(controls))
-                        if (window.geometry.contains(rect.translated(shift)))
-                            targets << rect.translated(shift);
-                    for (const QRect &rect : std::as_const(told.adriftDescribed))
-                        plain << inLayout(rect).translated(shift);
-                }
+            // What the window says is laid against what is seen of it.
+            QList<QRect> pieces;
+            // Both the smallest things and what they join up into: a
+            // button is laid on its icon, a line of text on its words.
+            for (const QRect &rect : text.pieces + text.joined)
+                pieces << rect.translated(-window.geometry.topLeft());
+            const double scale = shot.isNull() ? 1 : double(shot.width()) / origin.width();
+            // What the window says about itself is exact, and comes
+            // before anything seen. A description that plainly is this
+            // window's ends the search among its application's others.
+            QList<AccessibleScan> told;
+            if (accessibilityBusAnswers()) {
+                // Qt only describes itself once something says it is
+                // listening, and Chromium only if that was so when it
+                // started. It is the switch a screen reader flips.
+                QDBusMessage enable = QDBusMessage::createMethodCall("org.a11y.Bus", "/org/a11y/bus",
+                                                                     "org.freedesktop.DBus.Properties", "Set");
+                enable << "org.a11y.Status" << "IsEnabled" << QVariant::fromValue(QDBusVariant(true));
+                QDBusConnection::sessionBus().call(enable, QDBus::Block, 300);
+                told = describeWindow(window.pid, window.title, window.geometry.size(), [&](const AccessibleScan &scan) {
+                    const QList<Told> sure = believed({scan}, pieces, window.geometry.size(), scale, window.kind);
+                    return !sure.isEmpty() && sure.first().agreed >= 0.85;
+                });
+            }
+            const QList<Told> said = believed(told, pieces, window.geometry.size(), scale, window.kind);
+            for (const Told &one : said) {
+                for (const QRect &rect : one.targets)
+                    if (QRect(QPoint(), window.geometry.size()).intersects(rect))
+                        targets << rect.translated(window.geometry.topLeft());
+                for (const QRect &rect : one.plain)
+                    plain << rect.translated(window.geometry.topLeft());
             }
             const QList<QRect> known = targets;
             for (const QRect &found : looked) {

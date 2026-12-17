@@ -12,6 +12,8 @@ struct FocusedWindow {
     // What the compositor's screenshot protocol knows the window by, when
     // it has such a name: the window can then be pictured by itself.
     QString handle;
+    // The application's name for itself, the same for all its windows.
+    QString kind;
     qint64 pid = 0;
     QString title;
     QRect geometry;
