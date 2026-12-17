@@ -1,4 +1,5 @@
 {
   "No window has the keyboard": "No window has the keyboard",
-  "This compositor doesn't let keyhint move the pointer": "This compositor doesn't let keyhint move the pointer"
+  "This compositor doesn't let keyhint move the pointer": "This compositor doesn't let keyhint move the pointer",
+  "This window doesn't say what can be clicked": "This window doesn't say what can be clicked"
 }

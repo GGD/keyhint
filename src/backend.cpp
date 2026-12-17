@@ -82,10 +82,13 @@ void Backend::scanned(const ScanResult &result) {
         // focused window unless it is there already.
         if (!result.cursorKnown || !result.window.contains(result.cursor))
             m_pointer->moveTo(result.window.center());
-    } else if (m_mode == Grid || result.targets.isEmpty()) {
-        // Terminals, canvases, and applications with accessibility off say
-        // nothing about what is in them; the grid reaches any point anyway.
+    } else if (m_mode == Grid) {
         showGrid();
+    } else if (result.targets.isEmpty()) {
+        // Terminals, canvases, and applications with accessibility off say
+        // nothing about what is in them. Hints are only ever put on real
+        // controls; the grid, on its own key, reaches everything else.
+        return fail("no-targets");
     } else {
         m_targets = result.targets;
         m_labels = hintLabels(m_targets.size());

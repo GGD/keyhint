@@ -13,5 +13,5 @@ public:
     void start(bool wantTargets) override;
 
     // The same scan, blocking, for commands that have no window to keep alive.
-    static ScanResult scan(bool wantTargets);
+    static ScanResult scan(bool wantTargets, const QString &windowAddress = {});
 };

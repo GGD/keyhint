@@ -132,6 +132,7 @@ Window {
             color: theme.foreground
             font.pixelSize: 16
             text: backend.problem === "no-window" ? qsTr("No window has the keyboard")
+                : backend.problem === "no-targets" ? qsTr("This window doesn't say what can be clicked")
                 : backend.problem === "no-pointer" ? qsTr("This compositor doesn't let keyhint move the pointer")
                 : ""
         }

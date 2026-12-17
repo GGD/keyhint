@@ -10,8 +10,8 @@
 #include "scanner.h"
 
 // One run of keyhint: scan the focused window, show hints or the scroll
-// frame, turn keys into a click or wheel turns, and finish. A window that
-// doesn't say what is in it gets a grid instead: a cell, then a spot in it.
+// frame, turn keys into a click or wheel turns, and finish. Grid mode labels
+// cells instead of controls, for windows that don't say what is in them.
 class Backend : public QObject {
     Q_OBJECT
     Q_PROPERTY(QString mode READ mode CONSTANT)
@@ -38,7 +38,8 @@ public:
     QVariantList hints() const;
     QRect window() const { return m_result.window.translated(-m_screen.topLeft()); }
     QString typed() const { return m_typed; }
-    // Empty, or why there is nothing to do: "no-window" or "no-pointer".
+    // Empty, or why there is nothing to do: "no-window", "no-targets", or
+    // "no-pointer".
     // The window words it, so it follows the language.
     QString problem() const { return m_problem; }
 

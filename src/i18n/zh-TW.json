@@ -1,4 +1,5 @@
 {
   "No window has the keyboard": "目前沒有視窗取得鍵盤焦點",
-  "This compositor doesn't let keyhint move the pointer": "這個合成器不允許 keyhint 移動指標"
+  "This compositor doesn't let keyhint move the pointer": "這個合成器不允許 keyhint 移動指標",
+  "This window doesn't say what can be clicked": "這個視窗沒有提供可點擊的項目"
 }

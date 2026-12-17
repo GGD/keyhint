@@ -1,4 +1,5 @@
 {
   "No window has the keyboard": "Intet vindue har tastaturet",
-  "This compositor doesn't let keyhint move the pointer": "Denne compositor lader ikke keyhint flytte markøren"
+  "This compositor doesn't let keyhint move the pointer": "Denne compositor lader ikke keyhint flytte markøren",
+  "This window doesn't say what can be clicked": "Dette vindue oplyser ikke, hvad der kan klikkes på"
 }

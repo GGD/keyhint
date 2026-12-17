@@ -33,9 +33,9 @@ bool accessibilityBusAnswers() {
 
 } // namespace
 
-ScanResult DesktopScanner::scan(bool wantTargets) {
+ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress) {
     ScanResult result;
-    const FocusedWindow window = focusedWindow();
+    const FocusedWindow window = focusedWindow(windowAddress);
     if (!window.valid) {
         result.problem = ScanResult::NoWindow;
         return result;

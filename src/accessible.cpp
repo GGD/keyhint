@@ -263,13 +263,19 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
     if (!desktop)
         return scan;
     const int applications = atspi_accessible_get_child_count(desktop, nullptr);
-    for (int i = 0; i < applications && !scan.windowFound; ++i) {
+    for (int i = 0; i < applications; ++i) {
         AtspiAccessible *application = atspi_accessible_get_child_at_index(desktop, i, nullptr);
         if (!application)
             continue;
+        // One process can be several applications on the bus: a browser
+        // whose own controls and whose pages come from different toolkits
+        // registers once for each. Every one of them is walked.
         if (atspi_accessible_get_process_id(application, nullptr) == pid) {
             if (AtspiAccessible *window = findWindow(application, title)) {
                 scan.windowFound = true;
+                state.content = QRectF();
+                state.scale = 1;
+                bool placed = true;
                 QRect frame;
                 if (windowExtents(window, &frame) && !frame.isEmpty()) {
                     state.content = frame.size() == size ? QRectF(frame) : contentRect(window, frame);
@@ -278,8 +284,13 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
                     const double down = size.height() / state.content.height();
                     if (qAbs(across - down) < 0.02 && across > 0.4 && across < 4)
                         state.scale = across;
+                    else if (frame.width() < size.width() && frame.height() < size.height())
+                        // A view set somewhere inside the window, which
+                        // doesn't say where: its hints would be misplaced.
+                        placed = false;
                 }
-                walk(window, state, 0);
+                if (placed)
+                    walk(window, state, 0);
                 g_object_unref(window);
             }
         }

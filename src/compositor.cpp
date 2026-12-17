@@ -73,7 +73,14 @@ FocusedWindow parseSwayTree(const QByteArray &treeJson) {
     return window;
 }
 
-FocusedWindow focusedWindow() {
+FocusedWindow focusedWindow(const QString &address) {
+    if (qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE") && !address.isEmpty()) {
+        const QJsonArray clients = QJsonDocument::fromJson(askHyprland("j/clients")).array();
+        for (const QJsonValue &client : clients)
+            if (client.toObject().value("address").toString() == address)
+                return parseHyprlandWindow(QJsonDocument(client.toObject()).toJson());
+        return {};
+    }
     if (qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE"))
         return parseHyprlandWindow(askHyprland("j/activewindow"), askHyprland("j/cursorpos"));
 

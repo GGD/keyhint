@@ -354,11 +354,23 @@ private slots:
         QVERIFY(pointer.log.isEmpty());
     }
 
-    void aSilentWindowGetsAGrid() {
+    void aSilentWindowSaysSoAndGetsNoGrid() {
         FakeScanner scanner;
         FakePointer pointer;
         scanner.result = windowWith({});
         Backend backend(Backend::Hint, &scanner, &pointer);
+        backend.start();
+        // Hints go on real controls only; the grid is asked for by name.
+        QVERIFY(!backend.grid());
+        QVERIFY(backend.hints().isEmpty());
+        QCOMPARE(backend.problem(), QString("no-targets"));
+    }
+
+    void theGridReachesAnyPoint() {
+        FakeScanner scanner;
+        FakePointer pointer;
+        scanner.result = windowWith({});
+        Backend backend(Backend::Grid, &scanner, &pointer);
         backend.start();
         QVERIFY(backend.grid());
         QCOMPARE(backend.problem(), QString());

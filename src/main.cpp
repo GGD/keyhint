@@ -25,7 +25,7 @@
 
 namespace {
 
-const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json]]\n"
+const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json] [--window <address>]]\n"
                      "\n"
                      "  hint     Label what can be clicked in the focused window (the default)\n"
                      "  grid     Label a grid over the focused window, to reach any point in it\n"
@@ -34,8 +34,8 @@ const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json]]\n
 
 // What `hint` would label, for scripts and for finding out why an
 // application shows no hints. Needs no display.
-int printTargets(bool json) {
-    const ScanResult result = DesktopScanner::scan(true);
+int printTargets(bool json, const QString &address) {
+    const ScanResult result = DesktopScanner::scan(true, address);
     QTextStream out(stdout), err(stderr);
     if (result.problem == ScanResult::NoWindow) {
         err << "keyhint: no window is focused\n";
@@ -76,7 +76,8 @@ int main(int argc, char *argv[]) {
     }
     if (command == "targets") {
         QCoreApplication app(argc, argv);
-        return printTargets(arguments.contains("--json"));
+        const qsizetype window = arguments.indexOf("--window");
+        return printTargets(arguments.contains("--json"), window >= 0 ? arguments.value(window + 1) : QString());
     }
     if (command != "hint" && command != "grid" && command != "scroll") {
         fputs(kUsage, stderr);

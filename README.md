@@ -14,10 +14,11 @@ short label. Type a label and it is clicked. Inspired by Vimac on the Mac.
 | `keyhint`        | Labels the buttons, links, and fields of the focused window          |
 | `keyhint grid`   | Labels a grid over the window: a cell, then a spot in it             |
 | `keyhint scroll` | Scrolls the focused window                                           |
-| `keyhint targets`| Prints what `keyhint` would label (`--json` for scripts)             |
+| `keyhint targets`| Prints what `keyhint` would label (`--json`, `--window <address>`)   |
 
-A window that doesn't describe its content (a terminal, a canvas, an
-application with accessibility turned off) gets the grid by itself.
+Hints only ever go on real controls. A window that doesn't describe its
+content (a terminal, a canvas, an application with accessibility turned off)
+says so; the grid, on its own key, reaches any point in it.
 
 Running `keyhint` again while it is up takes it away.
 
@@ -59,7 +60,7 @@ Labels come from the accessibility bus (AT-SPI), the same one screen readers
 use. GTK and Qt applications answer on it as they are. Chromium, and
 applications built on it (Electron), only describe their pages when started
 with `--force-renderer-accessibility`; for Chromium that is one line in
-`~/.config/chromium-flags.conf`. Until then they get the grid.
+`~/.config/chromium-flags.conf`.
 
 The pointer is driven through `wlr-virtual-pointer`, which Hyprland and the
 wlroots compositors provide.
