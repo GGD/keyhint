@@ -136,8 +136,31 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
             // What is seen counts only where the window said nothing: not
             // on a control it named, nor on what it called plain text or a
             // picture.
+            const QList<QRect> looked = seen(shot, origin, window.geometry, false, &text);
+            // A view the window doesn't place is placed by what is seen.
+            QList<QRect> inWindow;
+            for (const QRect &rect : looked)
+                inWindow << rect.translated(-window.geometry.topLeft());
+            QPoint shift;
+            if (!told.adriftTargets.isEmpty() && !shot.isNull()) {
+                const double scale = double(shot.width()) / origin.width();
+                const auto inLayout = [&](const QRect &r) {
+                    return QRect(qRound(r.x() / scale), qRound(r.y() / scale), qRound(r.width() / scale), qRound(r.height() / scale));
+                };
+                QList<QRect> controls;
+                for (const QRect &rect : std::as_const(told.adriftTargets))
+                    controls << inLayout(rect);
+                if (placeAdrift(controls, inWindow, window.geometry.size(), &shift)) {
+                    shift += window.geometry.topLeft();
+                    for (const QRect &rect : std::as_const(controls))
+                        if (window.geometry.contains(rect.translated(shift)))
+                            targets << rect.translated(shift);
+                    for (const QRect &rect : std::as_const(told.adriftDescribed))
+                        plain << inLayout(rect).translated(shift);
+                }
+            }
             const QList<QRect> known = targets;
-            for (const QRect &found : seen(shot, origin, window.geometry, false, &text)) {
+            for (const QRect &found : looked) {
                 const auto holds = [&](const QRect &p) { return p.contains(found.center()); };
                 if (std::none_of(known.cbegin(), known.cend(), [&](const QRect &k) { return k.intersects(found); })
                     && std::none_of(plain.cbegin(), plain.cend(), holds))

@@ -5,6 +5,7 @@
 #include "accessible.h"
 
 #include <QElapsedTimer>
+#include <QHash>
 #include <QThread>
 
 #include <algorithm>
@@ -331,8 +332,18 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
                         // doesn't say where: its hints would be misplaced.
                         placed = false;
                 }
-                if (placed)
+                if (placed) {
                     walk(window, state, 0);
+                } else {
+                    // Its page is in pixels from the view's corner on.
+                    Walk adrift;
+                    adrift.bounds = state.bounds;
+                    adrift.content = QRectF(frame.topLeft(), QSizeF(1, 1));
+                    adrift.clock.start();
+                    walk(window, adrift, 0);
+                    scan.adriftTargets += adrift.targets;
+                    scan.adriftDescribed += adrift.described;
+                }
                 g_object_unref(window);
             }
         }
@@ -343,6 +354,52 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
     scan.targets = tidyTargets(state.targets);
     scan.described = state.described;
     return scan;
+}
+
+bool placeAdrift(const QList<QRect> &controls, const QList<QRect> &seen, const QSize &window, QPoint *shift) {
+    // Every control votes for each shift that would put it on something
+    // seen of about its size, middle on middle. The view's true place gets
+    // a vote from most controls; any other only by chance.
+    QHash<QPair<int, int>, int> votes;
+    for (const QRect &control : controls.mid(0, 400)) {
+        for (const QRect &thing : seen) {
+            // What is seen is the ink, which is no bigger than the box
+            // the control gives for itself, and for text a good deal lower.
+            if (thing.width() > control.width() + 2 || thing.width() < control.width() - 10
+                || thing.height() > control.height() + 2 || thing.height() * 5 < control.height() * 2)
+                continue;
+            const QPoint by = thing.center() - control.center();
+            if (by.x() >= 0 && by.y() >= 0 && by.x() < window.width() && by.y() < window.height())
+                ++votes[qMakePair(by.x(), by.y())];
+        }
+    }
+    // What is seen is the ink, a control its whole box, so the votes of a
+    // true place land within a pixel or two of each other.
+    const auto around = [&](const QPair<int, int> &at) {
+        int sum = 0;
+        for (int dx = -2; dx <= 2; ++dx)
+            for (int dy = -2; dy <= 2; ++dy)
+                sum += votes.value(qMakePair(at.first + dx, at.second + dy));
+        return sum;
+    };
+    QPair<int, int> best;
+    int most = 0, next = 0;
+    for (auto it = votes.cbegin(); it != votes.cend(); ++it) {
+        const int sum = around(it.key());
+        if (sum > most) {
+            most = sum;
+            best = it.key();
+        }
+    }
+    for (auto it = votes.cbegin(); it != votes.cend(); ++it)
+        if (qAbs(it.key().first - best.first) > 4 || qAbs(it.key().second - best.second) > 4)
+            next = qMax(next, around(it.key()));
+    // In a list every row looks like the next, and a shift of one row
+    // fits all but one of them: the true place still has the most.
+    if (most < 4 || most < next + qMax(1, most / 8))
+        return false;
+    *shift = QPoint(best.first, best.second);
+    return true;
 }
 
 QList<QRect> tidyTargets(const QList<QRect> &targets) {

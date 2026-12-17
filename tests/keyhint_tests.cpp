@@ -374,6 +374,27 @@ private slots:
         QVERIFY(found.size() >= 3);
     }
 
+    void aViewAdriftIsPlacedByWhatIsSeen() {
+        // A page's controls from its own corner on, and what is seen of
+        // them in a window whose toolbar and sidebar push the page aside.
+        const QPoint where(212, 54);
+        QList<QRect> controls, seen;
+        for (int i = 0; i < 8; ++i) {
+            const QRect box(40, 100 + i * 44, 20, 20), link(80, 98 + i * 44, 120 + i * 9, 24);
+            controls << box << link;
+            // Ink is a little smaller than the box it is in.
+            seen << box.translated(where).adjusted(1, 1, -1, -1) << link.translated(where).adjusted(0, 5, -2, -6);
+        }
+        // The window's own things, which match nothing.
+        seen << QRect(10, 10, 22, 22) << QRect(60, 12, 300, 18) << QRect(8, 200, 150, 30);
+        QPoint shift;
+        QVERIFY(placeAdrift(controls, seen, QSize(1400, 900), &shift));
+        QVERIFY2((shift - where).manhattanLength() <= 3, qPrintable(QString("%1,%2").arg(shift.x()).arg(shift.y())));
+
+        // Nothing seen that fits: the view stays unplaced.
+        QVERIFY(!placeAdrift(controls, {QRect(10, 10, 22, 22), QRect(500, 500, 300, 300)}, QSize(1400, 900), &shift));
+    }
+
     void addressesAreFoundAmongWordsRead() {
         const QByteArray tsv =
             "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
