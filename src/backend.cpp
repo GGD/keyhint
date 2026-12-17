@@ -39,6 +39,7 @@ QList<QRect> divide(const QRect &area, int columns, int rows) {
 Backend::Backend(Mode mode, Scanner *scanner, Pointer *pointer, QObject *parent)
     : QObject(parent), m_mode(mode), m_scanner(scanner), m_pointer(pointer) {
     connect(m_scanner, &Scanner::finished, this, &Backend::scanned);
+    connect(m_scanner, &Scanner::later, this, &Backend::found);
     // A problem is shown briefly; nobody should have to dismiss it.
     m_giveUp.setSingleShot(true);
     m_giveUp.setInterval(1600);
@@ -143,18 +144,41 @@ void Backend::scanned(const ScanResult &result) {
             m_pointer->moveTo(result.window.center());
     } else if (m_mode == Grid) {
         showGrid();
-    } else if (result.targets.isEmpty()) {
+    } else if (result.targets.isEmpty() && !result.toCome) {
         // Terminals, canvases, and applications with accessibility off say
         // nothing about what is in them. Hints are only ever put on real
         // controls; the grid, on its own key, reaches everything else.
         return fail("no-targets");
     } else {
+        // What is still to come gets its labels now, so no label on screen
+        // changes when it arrives.
         m_targets = result.targets;
-        m_labels = hintLabels(m_targets.size());
+        const QStringList labels = hintLabels(m_targets.size() + result.toCome);
+        m_labels = labels.mid(0, m_targets.size());
+        m_spare = labels.mid(m_targets.size());
+        m_waiting = m_targets.isEmpty();
+        if (m_waiting)
+            return;
     }
     layOut();
     emit changed();
     emit ready(result.monitor.isEmpty() ? result.window : result.monitor);
+}
+
+void Backend::found(const QList<QRect> &targets) {
+    if (m_done || m_mode != Hint)
+        return;
+    const bool first = std::exchange(m_waiting, false);
+    if (first && targets.isEmpty())
+        return fail("no-targets");
+    for (const QRect &target : targets.mid(0, m_spare.size())) {
+        m_targets << target;
+        m_labels << m_spare.takeFirst();
+    }
+    layOut();
+    emit changed();
+    if (first)
+        emit ready(m_result.monitor.isEmpty() ? m_result.window : m_result.monitor);
 }
 
 void Backend::showGrid() {

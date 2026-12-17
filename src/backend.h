@@ -58,6 +58,7 @@ signals:
 
 private:
     void scanned(const ScanResult &result);
+    void found(const QList<QRect> &targets);
     void fail(const QString &problem);
     void hintKey(int key, int modifiers);
     void scrollKey(int key, int modifiers);
@@ -73,6 +74,9 @@ private:
     // What the labels point at: the scan's targets, or the grid's cells.
     QList<QRect> m_targets;
     QStringList m_labels;
+    // Labels kept back for targets that are found after the hints are up.
+    QStringList m_spare;
+    bool m_waiting = false;
     QVariantList m_hints;
     enum GridStage { NoGrid, Cells, Spots };
     GridStage m_gridStage = NoGrid;

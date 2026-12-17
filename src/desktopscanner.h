@@ -1,5 +1,7 @@
 #pragma once
 
+#include <QImage>
+
 #include "scanner.h"
 
 // The real scan: the compositor for the focused window, the accessibility
@@ -16,7 +18,18 @@ public:
     void setWindow(const QString &address) { m_window = address; }
 
     // The same scan, blocking, for commands that have no window to keep alive.
-    static ScanResult scan(bool wantTargets, const QString &windowAddress = {});
+    // The same scan, blocking, for commands that have no window to keep
+    // alive. Given `unread`, it leaves the slow reading of written links
+    // undone and says there what is left to read.
+    struct Unread {
+        QImage picture;
+        QList<QRect> sentences;
+        double scale = 1;
+        QPoint origin;
+    };
+    static ScanResult scan(bool wantTargets, const QString &windowAddress = {}, Unread *unread = nullptr);
+    // What reading `unread` finds that is not among `known` already.
+    static QList<QRect> read(const Unread &unread, const QList<QRect> &known);
 
 private:
     QString m_window;

@@ -20,6 +20,9 @@ struct ScanResult {
     // Where the pointer is, when the compositor can say.
     bool cursorKnown = false;
     QPoint cursor;
+    // Some targets take longer to find (links that have to be read). When
+    // this is not zero, later() follows with at most this many more.
+    int toCome = 0;
 };
 Q_DECLARE_METATYPE(ScanResult)
 
@@ -31,9 +34,11 @@ class Scanner : public QObject {
 public:
     using QObject::QObject;
 
-    // Answers once with finished(), from the GUI thread.
+    // Answers once with finished(), from the GUI thread, and then with
+    // later() if the result said more was to come.
     virtual void start(bool wantTargets) = 0;
 
 signals:
     void finished(const ScanResult &result);
+    void later(const QList<QRect> &targets);
 };

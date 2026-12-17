@@ -23,6 +23,7 @@
 
 #include "accessible.h"
 #include "backend.h"
+#include "reading.h"
 #include "visual.h"
 #include "demoscanner.h"
 #include "desktopscanner.h"
@@ -88,7 +89,10 @@ int main(int argc, char *argv[]) {
         // For tuning the detector: boxes drawn on a picture of a screen.
         QGuiApplication app(argc, argv);
         QImage image(arguments.at(1));
-        const QList<QRect> found = tidyTargets(detectTargets(image));
+        QList<QRect> sentences;
+        QList<QRect> all = detectTargets(image, false, 1, &sentences);
+        all += writtenLinks(image, sentences);
+        const QList<QRect> found = tidyTargets(all);
         image = image.convertToFormat(QImage::Format_RGB32);
         QPainter painter(&image);
         painter.setPen(QPen(Qt::red, 1));

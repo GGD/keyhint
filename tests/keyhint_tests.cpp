@@ -19,6 +19,7 @@
 #include "labels.h"
 #include "theme.h"
 #include "translator.h"
+#include "reading.h"
 #include "visual.h"
 
 #include <QPainter>
@@ -345,6 +346,24 @@ private slots:
         }
     }
 
+    void addressesAreFoundAmongWordsRead() {
+        const QByteArray tsv =
+            "level\tpage_num\tblock_num\tpar_num\tline_num\tword_num\tleft\ttop\twidth\theight\tconf\ttext\n"
+            "5\t1\t1\t1\t1\t1\t30\t27\t12\t12\t68\t*\n"
+            "5\t1\t1\t1\t1\t2\t100\t20\t470\t21\t54\tFetch(https://github.com/someone/hints)\n"
+            "5\t1\t1\t1\t2\t1\t32\t54\t88\t16\t90\tReceived\n"
+            "5\t1\t1\t1\t3\t1\t200\t90\t330\t21\t87\twww.example.org/guide/install.html,\n"
+            "5\t1\t1\t1\t4\t1\t50\t130\t150\t21\t89\tsrc/main.cpp:42\n"
+            "5\t1\t1\t1\t5\t1\t60\t170\t110\t21\t89\texample.com\n";
+        const QList<QRect> links = linksAmongWords(tsv);
+        QCOMPARE(links.size(), 3);
+        // The address alone: not the word before the bracket, not the
+        // bracket after, not the comma.
+        QCOMPARE(links[0], QRect(172, 20, 386, 21));
+        QCOMPARE(links[1], QRect(200, 90, 321, 21));
+        QCOMPARE(links[2], QRect(60, 170, 110, 21));
+    }
+
     void aBarAloneCanBeHinted() {
         // No window has the keyboard, but the scan saw the bar.
         FakeScanner scanner;
@@ -545,6 +564,40 @@ private slots:
         QCOMPARE(finished.count(), 0);
         backend.key(Qt::Key_Q, "q", Qt::NoModifier);
         QCOMPARE(finished.count(), 1);
+    }
+
+    void targetsFoundLaterJoinWithoutChangingLabels() {
+        FakeScanner scanner;
+        FakePointer pointer;
+        scanner.result = windowWith({QRect(10, 10, 40, 20), QRect(10, 50, 40, 20)});
+        scanner.result.toCome = 4;
+        Backend backend(Backend::Hint, &scanner, &pointer);
+        backend.start();
+        const QVariantList before = backend.hints();
+        QCOMPARE(before.size(), 2);
+
+        emit scanner.later({QRect(200, 100, 80, 16)});
+        const QVariantList after = backend.hints();
+        QCOMPARE(after.size(), 3);
+        QCOMPARE(after.mid(0, 2), before);
+        const QString label = after.last().toMap().value("label").toString();
+        for (const QChar &letter : label)
+            backend.key(Qt::Key_A + (letter.toUpper().unicode() - 'A'), letter, Qt::NoModifier);
+        QCOMPARE(pointer.log.last(), QString("click 239,107 button 0 x1"));
+    }
+
+    void aWindowOfNothingButTextWaitsForItsLinks() {
+        FakeScanner scanner;
+        FakePointer pointer;
+        scanner.result = windowWith({});
+        scanner.result.toCome = 4;
+        Backend backend(Backend::Hint, &scanner, &pointer);
+        QSignalSpy ready(&backend, &Backend::ready);
+        backend.start();
+        QCOMPARE(backend.problem(), QString());
+        QCOMPARE(ready.count(), 0);
+        emit scanner.later({});
+        QCOMPARE(backend.problem(), QString("no-targets"));
     }
 
     void aHeldScrollKeyPicksUpSpeed() {

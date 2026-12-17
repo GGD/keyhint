@@ -126,7 +126,7 @@ int find(std::vector<int> &parent, int i) {
 
 } // namespace
 
-QList<QRect> detectTargets(const QImage &source, bool dense, double scale) {
+QList<QRect> detectTargets(const QImage &source, bool dense, double scale, QList<QRect> *sentences) {
     const auto scaled = [scale](int units) { return qMax(1, qRound(units * scale)); };
     const int joinAcross = scaled(dense ? kJoinAcrossDense : kJoinAcross), joinDown = scaled(kJoinDown);
     const int longestStroke = scaled(kLongestStroke), minSide = scaled(kMinSide);
@@ -295,6 +295,8 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale) {
             // The links in a sentence are what there is to click in it, so
             // they stand in for the pieces of the sentence they are in.
             if (reach.width() >= scaled(kShortestSentence) && reach.height() <= maxHeight) {
+                if (sentences)
+                    *sentences << reach;
                 const QList<QRect> found = linksIn(colour, reach, joinAcross, scaled(kNarrowestLink));
                 for (const QRect &link : found)
                     for (int member : std::as_const(line))

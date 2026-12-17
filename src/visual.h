@@ -10,5 +10,7 @@
 // `dense` is for bars, where separate items sit as close as the words of a
 // label do elsewhere. `scale` is how many of the image's pixels make one unit
 // of the desktop's layout (2 on a monitor scaled to 200%), so sizes mean
-// the same on every monitor.
-QList<QRect> detectTargets(const QImage &image, bool dense = false, double scale = 1);
+// the same on every monitor. `sentences`, when asked for, takes the lines
+// of running text, which are left out of what is returned.
+QList<QRect> detectTargets(const QImage &image, bool dense = false, double scale = 1,
+                           QList<QRect> *sentences = nullptr);

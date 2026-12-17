@@ -9,10 +9,12 @@
 #include <QLocalSocket>
 #include <QProcess>
 #include <QRegularExpression>
+#include <QStandardPaths>
 #include <QThread>
 
 #include "accessible.h"
 #include "compositor.h"
+#include "reading.h"
 #include "visual.h"
 
 namespace {
@@ -45,10 +47,16 @@ QImage capture(const QRect &area) {
     return QImage::fromData(grim.readAllStandardOutput(), "PPM");
 }
 
+// How many written links are waited for after the hints are up: each has
+// a label kept back for it.
+constexpr int kMostRead = 12;
+
 // What can be seen to click in `area`, a part of the screen `shot` shows
 // from `origin` on, in layout coordinates. A bar is `dense`: its items sit
-// closer together than a window's.
-QList<QRect> seen(const QImage &shot, const QRect &origin, const QRect &area, bool dense) {
+// closer together than a window's. The lines of text in it are left in
+// `unread`, when given, for reading afterwards.
+QList<QRect> seen(const QImage &shot, const QRect &origin, const QRect &area, bool dense,
+                  DesktopScanner::Unread *unread = nullptr) {
     if (shot.isNull() || origin.isEmpty())
         return {};
     // A scaled monitor's picture has more pixels than the layout has units.
@@ -56,17 +64,33 @@ QList<QRect> seen(const QImage &shot, const QRect &origin, const QRect &area, bo
     const QRect local = area.intersected(origin).translated(-origin.topLeft());
     const QRect pixels(qRound(local.x() * scale), qRound(local.y() * scale), qRound(local.width() * scale),
                        qRound(local.height() * scale));
+    const QImage part = shot.copy(pixels);
+    QList<QRect> sentences;
     QList<QRect> targets;
-    for (const QRect &found : detectTargets(shot.copy(pixels), dense, scale)) {
-        targets << QRect(qRound(found.x() / scale) + area.x(), qRound(found.y() / scale) + area.y(),
-                         qRound(found.width() / scale), qRound(found.height() / scale));
+    for (const QRect &rect : detectTargets(part, dense, scale, unread ? &sentences : nullptr)) {
+        targets << QRect(qRound(rect.x() / scale) + area.x(), qRound(rect.y() / scale) + area.y(),
+                         qRound(rect.width() / scale), qRound(rect.height() / scale));
     }
+    if (unread)
+        *unread = {part, sentences, scale, area.topLeft()};
     return targets;
 }
 
 } // namespace
 
-ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress) {
+QList<QRect> DesktopScanner::read(const Unread &unread, const QList<QRect> &known) {
+    QList<QRect> links;
+    for (const QRect &rect : writtenLinks(unread.picture, unread.sentences)) {
+        const QRect link(qRound(rect.x() / unread.scale) + unread.origin.x(), qRound(rect.y() / unread.scale) + unread.origin.y(),
+                         qRound(rect.width() / unread.scale), qRound(rect.height() / unread.scale));
+        // A link the window named, or one seen by its colour, is not new.
+        if (std::none_of(known.cbegin(), known.cend(), [&](const QRect &k) { return k.intersects(link); }))
+            links << link;
+    }
+    return tidyTargets(links).mid(0, kMostRead);
+}
+
+ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, Unread *unread) {
     ScanResult result;
     const FocusedWindow window = focusedWindow(windowAddress);
     result.monitor = window.monitor;
@@ -92,6 +116,7 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress) 
         told = scanAccessibleWindow(window.pid, window.title, window.geometry.size());
     }
     QList<QRect> targets;
+    Unread text;
     for (const QRect &target : std::as_const(told.targets))
         targets << target.translated(window.geometry.topLeft());
 
@@ -105,7 +130,7 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress) 
         const QImage shot = capture(origin);
         if (window.valid) {
             const QList<QRect> known = targets;
-            for (const QRect &found : seen(shot, origin, window.geometry, false)) {
+            for (const QRect &found : seen(shot, origin, window.geometry, false, &text)) {
                 const QRect near = found.adjusted(-4, -4, 4, 4);
                 if (std::none_of(known.cbegin(), known.cend(), [&](const QRect &k) { return k.intersects(near); }))
                     targets << found;
@@ -115,6 +140,15 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress) 
             targets += seen(shot, origin, bar, true);
     }
 
+    // A link written like the words around it takes reading to find,
+    // which is slow: the caller's to do later, or done here and now.
+    const bool readable = !text.sentences.isEmpty() && !QStandardPaths::findExecutable("tesseract").isEmpty();
+    if (readable && unread) {
+        *unread = text;
+        result.toCome = kMostRead;
+    } else if (readable) {
+        targets += read(text, targets);
+    }
     result.targets = tidyTargets(targets);
     if (!window.valid && result.targets.isEmpty())
         result.problem = ScanResult::NoWindow;
@@ -123,8 +157,13 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress) 
 
 void DesktopScanner::start(bool wantTargets) {
     QThread *thread = QThread::create([this, wantTargets, window = m_window] {
-        const ScanResult result = scan(wantTargets, window);
+        Unread unread;
+        const ScanResult result = scan(wantTargets, window, &unread);
         QMetaObject::invokeMethod(this, [this, result] { emit finished(result); }, Qt::QueuedConnection);
+        if (result.toCome) {
+            const QList<QRect> links = read(unread, result.targets);
+            QMetaObject::invokeMethod(this, [this, links] { emit later(links); }, Qt::QueuedConnection);
+        }
     });
     connect(thread, &QThread::finished, thread, &QObject::deleteLater);
     thread->start();

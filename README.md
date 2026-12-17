@@ -67,6 +67,9 @@ Two places, merged:
   Electron app, a canvas) and on the bar, with nothing to set up. Running
   text (a paragraph, a terminal's output) is left alone, except for the
   links in it, which are told from the words around them by their colour.
+  An address written out like any other word (`https://…` in a terminal) is
+  found by reading the text with `tesseract`, where it is installed; those
+  hints arrive a moment after the rest, and no label changes when they do.
 
 What is seen is kept only where the window named nothing itself.
 
@@ -82,4 +85,5 @@ cmake --install build --prefix ~/.local
 ```
 
 Needs `qt6-base`, `qt6-declarative`, `layer-shell-qt`, `at-spi2-core`, and
-`wayland`, and `grim` at run time.
+`wayland`, and `grim` at run time. `tesseract` with its English data is
+optional.
