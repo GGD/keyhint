@@ -9,6 +9,9 @@
 // The window that has the keyboard, as the compositor places it.
 struct FocusedWindow {
     bool valid = false;
+    // What the compositor's screenshot protocol knows the window by, when
+    // it has such a name: the window can then be pictured by itself.
+    QString handle;
     qint64 pid = 0;
     QString title;
     QRect geometry;

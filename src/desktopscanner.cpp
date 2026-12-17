@@ -47,6 +47,15 @@ QImage capture(const QRect &area) {
     return QImage::fromData(grim.readAllStandardOutput(), "PPM");
 }
 
+// A picture of one window by itself, whatever covers it or wherever it is.
+QImage captureWindow(const QString &handle) {
+    QProcess grim;
+    grim.start("grim", {"-T", handle, "-t", "ppm", "-"});
+    if (!grim.waitForFinished(1500) || grim.exitCode() != 0)
+        return {};
+    return QImage::fromData(grim.readAllStandardOutput(), "PPM");
+}
+
 // How many written links are waited for after the hints are up: each has
 // a label kept back for it.
 constexpr int kMostRead = 12;
@@ -135,8 +144,14 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
     // is always looked at too, and what is seen is kept wherever the
     // window named nothing better.
     if (window.valid || !window.bars.isEmpty()) {
-        const QRect origin = !window.monitor.isEmpty() ? window.monitor : window.geometry;
-        const QImage shot = capture(origin);
+        // The window is pictured by itself where the compositor can do
+        // that: nothing lying over it is then mistaken for part of it.
+        // Otherwise, and for the bars, it is the screen that is pictured.
+        const QImage own = window.valid && !window.handle.isEmpty() ? captureWindow(window.handle) : QImage();
+        const QRect screen = !window.monitor.isEmpty() ? window.monitor : window.geometry;
+        const QImage wide = own.isNull() || !window.bars.isEmpty() ? capture(screen) : QImage();
+        const QImage &shot = own.isNull() ? wide : own;
+        const QRect origin = own.isNull() ? screen : window.geometry;
         if (window.valid) {
             // What is seen counts only where the window said nothing: not
             // on a control it named, nor on what it called plain text or a
@@ -155,7 +170,7 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
                 QList<QRect> controls;
                 for (const QRect &rect : std::as_const(told.adriftTargets))
                     controls << inLayout(rect);
-                if (placeAdrift(controls, inWindow, window.geometry.size(), &shift)) {
+                if (placeAdrift(controls, inWindow, window.geometry.size(), inLayout(QRect(QPoint(), told.adriftView)).size(), &shift)) {
                     shift += window.geometry.topLeft();
                     for (const QRect &rect : std::as_const(controls))
                         if (window.geometry.contains(rect.translated(shift)))
@@ -174,7 +189,7 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
             text.plain = plain;
         }
         for (const QRect &bar : window.bars)
-            targets += seen(shot, origin, bar, true);
+            targets += seen(wide, screen, bar, true);
     }
 
     // A link written like the words around it takes reading to find,

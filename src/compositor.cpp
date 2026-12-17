@@ -49,6 +49,7 @@ FocusedWindow parseHyprlandWindow(const QByteArray &activeWindowJson, const QByt
         window.valid = true;
         window.pid = object.value("pid").toInteger();
         window.title = object.value("title").toString();
+        window.handle = object.value("stableId").toString();
         window.geometry = QRect(at[0].toInt(), at[1].toInt(), size[0].toInt(), size[1].toInt());
     }
     const QJsonObject cursor = QJsonDocument::fromJson(cursorJson).object();

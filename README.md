@@ -79,6 +79,12 @@ What is seen is kept only where the window said nothing: not on a control
 it named, nor on what it called plain text or a picture. So a window that
 describes itself fully gets hints on exactly what can be clicked.
 
+The window is pictured by itself (`grim -T`) where the compositor can do
+that, so nothing lying over it is taken for part of it. A page embedded in
+a window that doesn't say where the page is (a browser built around an
+engine of its own) is placed by laying its controls onto what is seen,
+within the room the page's size leaves it in the window.
+
 Chromium and every Electron application describe themselves only once
 asked, and only if the desktop's accessibility switch was on when they
 started. Keyhint turns that switch on (it stays on) and asks each time, so

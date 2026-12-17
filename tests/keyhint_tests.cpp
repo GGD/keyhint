@@ -388,11 +388,11 @@ private slots:
         // The window's own things, which match nothing.
         seen << QRect(10, 10, 22, 22) << QRect(60, 12, 300, 18) << QRect(8, 200, 150, 30);
         QPoint shift;
-        QVERIFY(placeAdrift(controls, seen, QSize(1400, 900), &shift));
+        QVERIFY(placeAdrift(controls, seen, QSize(1400, 900), QSize(1180, 840), &shift));
         QVERIFY2((shift - where).manhattanLength() <= 3, qPrintable(QString("%1,%2").arg(shift.x()).arg(shift.y())));
 
         // Nothing seen that fits: the view stays unplaced.
-        QVERIFY(!placeAdrift(controls, {QRect(10, 10, 22, 22), QRect(500, 500, 300, 300)}, QSize(1400, 900), &shift));
+        QVERIFY(!placeAdrift(controls, {QRect(10, 10, 22, 22), QRect(500, 500, 300, 300)}, QSize(1400, 900), QSize(1180, 840), &shift));
     }
 
     void addressesAreFoundAmongWordsRead() {

@@ -14,6 +14,8 @@ namespace {
 
 struct Walk {
     QList<QRect> targets, described;
+    // The page, when there is one: its rectangle is the view it is in.
+    QRect page;
     QRect bounds;
     // The rectangle, in the application's own coordinates, that the
     // compositor's window covers, and how many pixels one of its units is.
@@ -27,7 +29,6 @@ struct Walk {
 constexpr int kDeadlineMs = 1200;
 // How long a window that has just been woken gets to describe itself.
 constexpr int kWakeMs = 150;
-constexpr int kShadow = 64;
 constexpr int kMaxNodes = 8000;
 constexpr int kMaxChildren = 600;
 constexpr int kMaxDepth = 80;
@@ -190,6 +191,8 @@ void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
         return;
 
     const AtspiRole role = atspi_accessible_get_role(node, nullptr);
+    if (role == ATSPI_ROLE_DOCUMENT_WEB && state.page.isEmpty())
+        windowExtents(node, &state.page);
     const bool wanted = depth > 0 && enabled
                         && (clickableRole(role) || ((focusable || editable) && !containerRole(role)));
     if (wanted || (depth > 0 && plainRole(role))) {
@@ -242,8 +245,16 @@ AtspiAccessible *findWindow(AtspiAccessible *application, const QString &title) 
         g_object_unref(states);
         if (isActive && !active)
             active = static_cast<AtspiAccessible *>(g_object_ref(window));
-        if (!title.isEmpty() && nameOf(window) == title && !titled)
+        // The compositor's title and the name on the bus are the same
+        // text or one a cut of the other: a browser's page has its title
+        // with the browser's own name after it.
+        const QString name = nameOf(window);
+        const bool same = !title.isEmpty() && !name.isEmpty() && (name.startsWith(title) || title.startsWith(name));
+        if (same && (!titled || name == title)) {
+            if (titled)
+                g_object_unref(titled);
             titled = static_cast<AtspiAccessible *>(g_object_ref(window));
+        }
         if (isShown && ++shown == 1)
             only = static_cast<AtspiAccessible *>(g_object_ref(window));
         g_object_unref(window);
@@ -344,6 +355,7 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
                     walk(window, adrift, 0);
                     scan.adriftTargets += adrift.targets;
                     scan.adriftDescribed += adrift.described;
+                    scan.adriftView = adrift.page.size();
                 }
                 g_object_unref(window);
             }
@@ -357,50 +369,75 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
     return scan;
 }
 
-bool placeAdrift(const QList<QRect> &controls, const QList<QRect> &seen, const QSize &window, QPoint *shift) {
-    // Every control votes for each shift that would put it on something
-    // seen of about its size, middle on middle. The view's true place gets
-    // a vote from most controls; any other only by chance.
-    QHash<QPair<int, int>, int> votes;
-    for (const QRect &control : controls.mid(0, 400)) {
+bool placeAdrift(const QList<QRect> &controls, const QList<QRect> &seen, const QSize &window, const QSize &view,
+                 QPoint *shift) {
+    // The room the view has in the window. Without its size, anywhere.
+    const int roomAcross = view.isEmpty() ? window.width() : qMax(0, window.width() - view.width()) + 2;
+    const int roomDown = view.isEmpty() ? window.height() : qMax(0, window.height() - view.height()) + 2;
+    // What is seen of a control is its ink: it fits in the box the control
+    // gives for itself, fills a fair part of it, and sits in its middle.
+    const auto inkOf = [](const QRect &control, const QRect &thing) {
+        return thing.width() <= control.width() + 2 && thing.height() <= control.height() + 2
+               && thing.width() * thing.height() * 4 >= control.width() * control.height();
+    };
+    const QList<QRect> some = controls.mid(0, 400);
+
+    // Any true place puts some control's middle on its ink's middle, so
+    // those are the places worth trying, the most proposed first.
+    QHash<QPair<int, int>, int> proposed;
+    for (const QRect &control : some) {
         for (const QRect &thing : seen) {
-            // What is seen is the ink: it fits in the box the control
-            // gives for itself, and is not a speck in it.
-            if (thing.width() > control.width() + 2 || thing.height() > control.height() + 2
-                || thing.width() * thing.height() * 7 < control.width() * control.height())
+            if (!inkOf(control, thing))
                 continue;
             const QPoint by = thing.center() - control.center();
-            // A view starts in the window, or a shadow's width outside it.
-            if (by.x() >= -kShadow && by.y() >= -kShadow && by.x() < window.width() && by.y() < window.height())
-                ++votes[qMakePair(by.x(), by.y())];
+            if (by.x() >= 0 && by.y() >= 0 && by.x() <= roomAcross && by.y() <= roomDown)
+                ++proposed[qMakePair(by.x() / 2, by.y() / 2)];
         }
     }
-    // What is seen is the ink, a control its whole box, so the votes of a
-    // true place land within a pixel or two of each other.
-    const auto around = [&](const QPair<int, int> &at) {
-        int sum = 0;
-        for (int dx = -2; dx <= 2; ++dx)
-            for (int dy = -2; dy <= 2; ++dy)
-                sum += votes.value(qMakePair(at.first + dx, at.second + dy));
-        return sum;
+    QList<QPair<int, QPoint>> tries;
+    for (auto it = proposed.cbegin(); it != proposed.cend(); ++it)
+        if (it.value() >= 3)
+            tries << qMakePair(it.value(), QPoint(it.key().first * 2, it.key().second * 2));
+    std::sort(tries.begin(), tries.end(), [](const auto &a, const auto &b) { return a.first > b.first; });
+
+    // A place is as good as the number of controls it puts on ink of
+    // their own: each control counts once, however much lies near it. In
+    // a list every row looks like the next, and a place one row off fits
+    // nearly as many; what it misses is the ends of the list and whatever
+    // stands alone, and that is what tells the two apart.
+    // Places a few pixels apart are one place, found twice.
+    const auto elsewhere = [](const QPoint &a, const QPoint &b) {
+        return qAbs(a.x() - b.x()) > 8 || qAbs(a.y() - b.y()) > 8;
     };
-    QPair<int, int> best;
-    int most = 0, next = 0;
-    for (auto it = votes.cbegin(); it != votes.cend(); ++it) {
-        const int sum = around(it.key());
-        if (sum > most) {
-            most = sum;
-            best = it.key();
+    int most = 0, next = 0, inside = 0;
+    QPoint best;
+    for (const auto &attempt : tries.mid(0, 40)) {
+        const QPoint by = attempt.second;
+        int fitted = 0, within = 0;
+        for (const QRect &control : some) {
+            const QRect placed = control.translated(by);
+            if (!QRect(QPoint(0, 0), window).contains(placed))
+                continue;
+            ++within;
+            fitted += std::any_of(seen.cbegin(), seen.cend(), [&](const QRect &thing) {
+                const QPoint off = thing.center() - placed.center();
+                return qAbs(off.x()) <= 3 && qAbs(off.y()) <= 3 && inkOf(control, thing);
+            });
+        }
+        if (fitted > most) {
+            // The runner-up is the best of the places that are elsewhere.
+            if (elsewhere(by, best))
+                next = most;
+            most = fitted;
+            best = by;
+            inside = within;
+        } else if (elsewhere(by, best)) {
+            next = qMax(next, fitted);
         }
     }
-    for (auto it = votes.cbegin(); it != votes.cend(); ++it)
-        if (qAbs(it.key().first - best.first) > 4 || qAbs(it.key().second - best.second) > 4)
-            next = qMax(next, around(it.key()));
-    // In a list every row looks like the next, and a shift of one row
-    // fits all but one of them: the true place still has the most.
-    if (most < 4 || most < next + 2)
+    if (most < 4 || most * 6 < inside || most < next + qMax(3, most / 10))
         return false;
-    *shift = QPoint(best.first, best.second);
+    *shift = best;
     return true;
 }
 
