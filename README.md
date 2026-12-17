@@ -1,6 +1,7 @@
 # Keyhint
 
-Click and scroll any window from the keyboard, on Omarchy.
+Click and scroll any window from the keyboard, on Wayland: Hyprland and sway
+(and so Omarchy), in any application, with nothing to set up for each one.
 
 ![Keyhint labelling what can be clicked](docs/screenshot.png)
 
@@ -16,6 +17,7 @@ short label. Type a label and it is clicked. Inspired by Vimac on the Mac.
 | `keyhint scroll` | Scrolls the focused window                                           |
 | `keyhint targets`| Prints what `keyhint` would label (`--json`, `--window <address>`)   |
 | `keyhint preview shot.png` | Saves a picture of the screen with the hints drawn on it, touching nothing |
+| `keyhint check`  | Says what it has to work with, and how the focused window describes itself |
 
 The bar above the windows is labelled along with the focused window. The
 grid, on its own key, reaches any point no label landed on.
@@ -46,22 +48,44 @@ In scroll mode:
 
 ## Binding it
 
-In `~/.config/hypr/bindings.conf`:
+Hyprland, in `~/.config/hypr/hyprland.conf` (on Omarchy, `bindings.conf`):
 
 ```
-bindd = SUPER, semicolon, Keyhint, exec, keyhint hint
-bindd = SUPER SHIFT, semicolon, Keyhint grid, exec, keyhint grid
-bindd = SUPER, apostrophe, Keyhint scroll, exec, keyhint scroll
+bind = SUPER, semicolon, exec, keyhint hint
+bind = SUPER SHIFT, semicolon, exec, keyhint grid
+bind = SUPER, apostrophe, exec, keyhint scroll
 ```
+
+sway, in `~/.config/sway/config`:
+
+```
+bindsym $mod+semicolon exec keyhint hint
+bindsym $mod+Shift+semicolon exec keyhint grid
+bindsym $mod+apostrophe exec keyhint scroll
+```
+
+## What it needs
+
+- A compositor with `wlr-layer-shell` and `wlr-virtual-pointer`, and a way
+  to ask it which window has the keyboard: Hyprland and sway today. GNOME
+  and KDE offer none of the three to applications and are not supported.
+- `grim`, for pictures of the screen. From 1.5 on it can picture one window
+  by itself, which keyhint uses where the compositor names its windows.
+- The accessibility bus (`at-spi2-core`), which desktops start by
+  themselves.
+- Optionally `tesseract` with its English data, to find addresses written
+  out as plain text.
+
+`keyhint check` says which of these it found, and whether the focused
+window describes itself. Put its output in a bug report.
 
 ## Where the labels come from
 
 Two places, merged:
 
 - **What the window says about itself**, on the accessibility bus (AT-SPI),
-  the same one screen readers use. GTK and Qt answer on it as they are;
-  Chromium and Electron only describe their pages when started with
-  `--force-renderer-accessibility`. These labels sit exactly on controls.
+  the same one screen readers use. GTK, Qt, Chromium, and every Electron
+  application answer on it. These labels sit exactly on controls.
 - **What can be seen**, in a picture of the screen taken with `grim`. The
   smallest things are found first (a word, an icon, a picture), then put
   together as a reader would: things on one line, near each other and of a
@@ -89,7 +113,22 @@ Chromium and every Electron application describe themselves only once
 asked, and only if the desktop's accessibility switch was on when they
 started. Keyhint turns that switch on (it stays on) and asks each time, so
 no launch flag is needed; an application already running when the switch
-first went on has to be restarted once.
+first went on has to be restarted once. With the switch on, a few
+applications show that they think a screen reader is listening.
+
+An application with several windows gives a description for each, and
+their names don't always say which is which. The one that agrees with the
+picture of the window is taken.
+
+## What it can't do
+
+- A terminal, a canvas, a game: nothing describes them, so they are seen
+  and read. That is good for finding things and not exact; the grid reaches
+  the rest.
+- In a page that describes itself, something made to look like a button
+  without being called one gets no label.
+- An open menu or popup has not been tested.
+- Only the focused window and the bars are labelled.
 
 The pointer is driven through `wlr-virtual-pointer`, which Hyprland and the
 wlroots compositors provide.

@@ -33,14 +33,15 @@
 
 namespace {
 
-const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json] [--window <address>] | preview <file.png>]\n"
+const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json] [--window <address>] | preview <file.png> | check]\n"
                      "\n"
                      "  hint     Label what can be clicked in the focused window (the default)\n"
                      "  grid     Label a grid over the focused window, to reach any point in it\n"
                      "  scroll   Scroll the focused window with j k h l d u g G\n"
                      "  targets  Print what hint would label, without showing anything\n"
                      "  preview <file.png> [--window <address>]\n"
-                     "           Save a picture of the screen with the hints drawn on it\n";
+                     "           Save a picture of the screen with the hints drawn on it\n"
+                     "  check    Say what keyhint has to work with, and how the focused window describes itself\n";
 
 // What `hint` would label, for scripts and for finding out why an
 // application shows no hints. Needs no display.
@@ -78,6 +79,13 @@ int main(int argc, char *argv[]) {
     }
     if (command == "--version") {
         puts("keyhint 0.1.0");
+        return 0;
+    }
+    if (command == "check") {
+        QCoreApplication app(argc, argv);
+        const qsizetype window = arguments.indexOf("--window");
+        for (const QString &line : DesktopScanner::check(window >= 0 ? arguments.value(window + 1) : QString()))
+            puts(qPrintable(line));
         return 0;
     }
     if (command == "targets") {

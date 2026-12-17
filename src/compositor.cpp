@@ -38,6 +38,24 @@ QJsonObject focusedNode(const QJsonObject &node) {
     return {};
 }
 
+// The window the keyboard was last in: the end of sway's own record of
+// what was focused most recently at each level. While a menu is open the
+// keyboard is in the menu, which is no window, and nothing is "focused".
+QJsonObject lastFocusedNode(const QJsonObject &node) {
+    if (node.contains("pid"))
+        return node;
+    const QJsonArray order = node.value("focus").toArray();
+    if (order.isEmpty())
+        return {};
+    for (const char *kind : {"nodes", "floating_nodes"}) {
+        const QJsonArray children = node.value(QLatin1String(kind)).toArray();
+        for (const QJsonValue &child : children)
+            if (child.toObject().value("id") == order.first())
+                return lastFocusedNode(child.toObject());
+    }
+    return {};
+}
+
 } // namespace
 
 FocusedWindow parseHyprlandWindow(const QByteArray &activeWindowJson, const QByteArray &cursorJson) {
@@ -97,13 +115,18 @@ void parseHyprlandMonitors(FocusedWindow *window, const QByteArray &monitorsJson
 
 FocusedWindow parseSwayTree(const QByteArray &treeJson) {
     FocusedWindow window;
-    const QJsonObject node = focusedNode(QJsonDocument::fromJson(treeJson).object());
+    const QJsonObject tree = QJsonDocument::fromJson(treeJson).object();
+    QJsonObject node = focusedNode(tree);
+    if (node.isEmpty())
+        node = lastFocusedNode(tree);
     if (node.isEmpty())
         return window;
     const QJsonObject rect = node.value("rect").toObject();
     window.valid = true;
     window.pid = node.value("pid").toInteger();
     window.title = node.value("name").toString();
+    window.handle = node.value("foreign_toplevel_identifier").toString();
+    window.kind = node.value("app_id").toString();
     window.geometry = QRect(rect.value("x").toInt(), rect.value("y").toInt(), rect.value("width").toInt(),
                             rect.value("height").toInt());
     return window;

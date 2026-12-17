@@ -186,6 +186,46 @@ QList<QRect> DesktopScanner::read(const Unread &unread, const QList<QRect> &know
     return tidyTargets(links).mid(0, kMostRead);
 }
 
+QStringList DesktopScanner::check(const QString &windowAddress) {
+    QStringList lines;
+    const auto has = [](const char *tool) { return !QStandardPaths::findExecutable(tool).isEmpty(); };
+    lines << QString("compositor: %1").arg(qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE") ? "Hyprland"
+                                           : qEnvironmentVariableIsSet("SWAYSOCK") ? "sway" : "not one keyhint knows");
+    lines << QString("grim, for pictures of the screen: %1").arg(has("grim") ? "found" : "MISSING");
+    lines << QString("tesseract, for reading written links: %1").arg(has("tesseract") ? "found" : "not installed (optional)");
+    const bool bus = accessibilityBusAnswers();
+    lines << QString("accessibility bus: %1").arg(bus ? "answers" : "DOES NOT ANSWER");
+    if (bus) {
+        QDBusMessage get = QDBusMessage::createMethodCall("org.a11y.Bus", "/org/a11y/bus", "org.freedesktop.DBus.Properties", "Get");
+        get << "org.a11y.Status" << "IsEnabled";
+        const QDBusReply<QDBusVariant> on = QDBusConnection::sessionBus().call(get, QDBus::Block, 300);
+        lines << QString("accessibility switch: %1").arg(on.isValid() && on.value().variant().toBool()
+                                                              ? "on" : "off (keyhint turns it on when it runs)");
+    }
+    const FocusedWindow window = focusedWindow(windowAddress);
+    if (!window.valid) {
+        lines << "window: none has the keyboard";
+        return lines;
+    }
+    lines << QString("window: %1 \"%2\"").arg(window.kind, window.title);
+    lines << QString("pictured by itself: %1").arg(window.handle.isEmpty() ? "no, as part of the screen" : "yes");
+    if (bus) {
+        int controls = 0, adrift = 0;
+        const QList<AccessibleScan> told = describeWindow(window.pid, window.title, window.geometry.size());
+        for (const AccessibleScan &scan : told) {
+            controls += int(scan.targets.size());
+            adrift += int(scan.adriftTargets.size());
+        }
+        if (told.isEmpty())
+            lines << "describes itself: no. It is seen and read instead. A Chromium or Electron application joins the "
+                     "accessibility bus only if the switch was on when it started: restart it once.";
+        else
+            lines << QString("describes itself: yes, %1 controls%2").arg(controls + adrift)
+                         .arg(adrift ? QString(", %1 of them in a view it doesn't place (placed by the picture)").arg(adrift) : QString());
+    }
+    return lines;
+}
+
 ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, Unread *unread) {
     ScanResult result;
     const FocusedWindow window = focusedWindow(windowAddress);
@@ -248,9 +288,19 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress, 
             }
             const QList<Told> said = believed(told, pieces, window.geometry.size(), scale, window.kind);
             for (const Told &one : said) {
-                for (const QRect &rect : one.targets)
-                    if (QRect(QPoint(), window.geometry.size()).intersects(rect))
-                        targets << rect.translated(window.geometry.topLeft());
+                for (QRect rect : one.targets) {
+                    if (!QRect(QPoint(), window.geometry.size()).intersects(rect))
+                        continue;
+                    // A control is shown where it can be seen: a link may
+                    // own a whole column and show as one small icon in it.
+                    QRect ink;
+                    for (const QRect &piece : std::as_const(pieces))
+                        if (rect.contains(piece))
+                            ink |= piece;
+                    if (!ink.isEmpty())
+                        rect = ink;
+                    targets << rect.translated(window.geometry.topLeft());
+                }
                 for (const QRect &rect : one.plain)
                     plain << rect.translated(window.geometry.topLeft());
             }

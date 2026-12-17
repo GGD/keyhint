@@ -34,6 +34,10 @@ public:
         QPoint origin;
     };
     static ScanResult scan(bool wantTargets, const QString &windowAddress = {}, Unread *unread = nullptr);
+    // What the scan has to work with here, and what the focused window (or
+    // the one given) offers it, a line each: for `keyhint check` and for
+    // bug reports.
+    static QStringList check(const QString &windowAddress = {});
     // What reading `unread` finds that is not among `known` already.
     static QList<QRect> read(const Unread &unread, const QList<QRect> &known);
 
