@@ -248,7 +248,7 @@ AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSiz
     // off the GUI thread's, where Qt runs GLib's default context.
     static GMainContext *context = g_main_context_new();
     atspi_set_main_context(context);
-    // atspi_init() aborts the process when the bus is not there, so ask first.
+    // The caller has checked that the bus answers; without one, libatspi aborts.
     if (!atspi_get_a11y_bus())
         return scan;
     atspi_init();
