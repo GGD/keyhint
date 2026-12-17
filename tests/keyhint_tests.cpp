@@ -19,6 +19,9 @@
 #include "labels.h"
 #include "theme.h"
 #include "translator.h"
+#include "visual.h"
+
+#include <QPainter>
 
 namespace {
 
@@ -222,7 +225,7 @@ private slots:
     void labelsAreShortAndNeverPrefixes() {
         QCOMPARE(hintLabels(0), QStringList());
         QCOMPARE(hintLabels(3, "ab").size(), 3);
-        for (int count : {1, 5, 14, 15, 40, 196, 500}) {
+        for (int count : {1, 5, 26, 27, 40, 196, 700}) {
             const QStringList labels = hintLabels(count);
             QCOMPARE(labels.size(), count);
             QCOMPARE(QSet<QString>(labels.begin(), labels.end()).size(), count);
@@ -231,8 +234,8 @@ private slots:
                     QVERIFY2(a == b || !b.startsWith(a), qPrintable(a + " starts " + b));
         }
         // Up to one key each while they last, and the short ones first.
-        QCOMPARE(hintLabels(14).last().size(), 1);
-        const QStringList mixed = hintLabels(20);
+        QCOMPARE(hintLabels(26).last().size(), 1);
+        const QStringList mixed = hintLabels(40);
         QCOMPARE(mixed.first().size(), 1);
         QCOMPARE(mixed.last().size(), 2);
     }
@@ -263,6 +266,70 @@ private slots:
         QVERIFY(!window.cursorKnown);
         // A focused workspace with nothing in it is not a window.
         QVERIFY(!parseSwayTree(R"({"nodes": [{"focused": true, "name": "1"}]})").valid);
+    }
+
+    void hyprlandMonitorsAndBarsAreParsed() {
+        FocusedWindow window = parseHyprlandWindow(R"({"mapped": true, "at": [2600, 42], "size": [800, 600], "pid": 1, "title": "x"})");
+        parseHyprlandMonitors(&window,
+            R"([{"name": "A", "x": 0, "y": 0, "width": 2560, "height": 1440, "scale": 1, "transform": 0, "focused": true},
+                {"name": "B", "x": 2560, "y": 0, "width": 3840, "height": 2160, "scale": 2, "transform": 0, "focused": false}])",
+            R"({"B": {"levels": {"0": [{"x": 2560, "y": 0, "w": 1920, "h": 1080, "namespace": "wallpaper"}],
+                                  "2": [{"x": 2560, "y": 0, "w": 1920, "h": 30, "namespace": "bar"},
+                                        {"x": 2560, "y": 0, "w": 1920, "h": 1080, "namespace": "veil"}]}}})");
+        // The monitor the window is on, in layout units, with its bar and
+        // not what covers the whole of it.
+        QCOMPARE(window.monitor, QRect(2560, 0, 1920, 1080));
+        QCOMPARE(window.bars, QList<QRect>{QRect(2560, 0, 1920, 30)});
+
+        // With no window, the focused monitor.
+        FocusedWindow none;
+        parseHyprlandMonitors(&none, R"([{"name": "A", "x": 0, "y": 0, "width": 2560, "height": 1440, "scale": 1, "focused": false},
+                                         {"name": "B", "x": 2560, "y": 0, "width": 1920, "height": 1080, "scale": 1, "focused": true}])", "{}");
+        QCOMPARE(none.monitor, QRect(2560, 0, 1920, 1080));
+    }
+
+    void textAndIconsAreSeenAndFramesAreNot() {
+        QImage image(600, 200, QImage::Format_RGB32);
+        image.fill(QColor("#202428"));
+        QPainter painter(&image);
+        // A bordered panel holding two labels far apart and an icon.
+        painter.setPen(QColor("#8090a0"));
+        painter.drawRect(10, 10, 580, 180);
+        QFont font;
+        font.setPixelSize(16);
+        painter.setFont(font);
+        painter.setPen(Qt::white);
+        painter.drawText(QPoint(40, 60), "Open file");
+        painter.drawText(QPoint(300, 60), "Settings");
+        painter.fillRect(QRect(500, 120, 18, 18), Qt::white);
+        painter.end();
+
+        const QList<QRect> found = tidyTargets(detectTargets(image));
+        QCOMPARE(found.size(), 3);
+        // The words of a label are one target; the panel's frame is none.
+        QVERIFY(found[0].left() >= 36 && found[0].right() <= 130 && found[0].width() > 40);
+        QVERIFY(found[1].left() >= 296 && found[1].width() > 40);
+        QVERIFY(found[2].intersects(QRect(500, 120, 18, 18)) && found[2].width() < 30);
+    }
+
+    void aBarAloneCanBeHinted() {
+        // No window has the keyboard, but the scan saw the bar.
+        FakeScanner scanner;
+        FakePointer pointer;
+        scanner.result.monitor = QRect(0, 0, 1920, 1080);
+        scanner.result.targets = {QRect(10, 5, 20, 20)};
+        Backend backend(Backend::Hint, &scanner, &pointer);
+        QSignalSpy ready(&backend, &Backend::ready);
+        backend.start();
+        QCOMPARE(backend.problem(), QString());
+        QCOMPARE(ready.first().first().toRect(), QRect(0, 0, 1920, 1080));
+        backend.key(Qt::Key_S, "", Qt::NoModifier);
+        QCOMPARE(pointer.log, QStringList{"click 19,14 button 0 x1"});
+
+        // Scrolling and the grid need a window.
+        Backend scroll(Backend::Scroll, &scanner, &pointer);
+        scroll.start();
+        QCOMPARE(scroll.problem(), QString("no-window"));
     }
 
     void targetsAreTidied() {
@@ -325,8 +392,8 @@ private slots:
         FakeScanner scanner;
         FakePointer pointer;
         QList<QRect> targets;
-        for (int i = 0; i < 20; ++i)
-            targets << QRect(110 + i * 30, 60, 20, 20);
+        for (int i = 0; i < 40; ++i)
+            targets << QRect(110 + i * 15, 60, 10, 20);
         scanner.result = windowWith(targets);
         Backend backend(Backend::Hint, &scanner, &pointer);
         backend.start();
@@ -339,7 +406,7 @@ private slots:
         QCOMPARE(backend.typed(), QString());
         backend.key(Qt::Key_A + (last[0].unicode() - 'a'), "", Qt::NoModifier);
         backend.key(Qt::Key_A + (last[1].unicode() - 'a'), "", Qt::NoModifier);
-        QCOMPARE(pointer.log, QStringList{"click 689,69 button 0 x1"});
+        QCOMPARE(pointer.log, QStringList{"click 699,69 button 0 x1"});
     }
 
     void escapeLeavesWithoutClicking() {
@@ -690,8 +757,8 @@ private slots:
         FakeScanner scanner;
         FakePointer pointer;
         QList<QRect> targets;
-        for (int i = 0; i < 20; ++i)
-            targets << QRect(110 + i * 30, 60, 20, 20);
+        for (int i = 0; i < 40; ++i)
+            targets << QRect(110 + i * 15, 60, 10, 20);
         // One at the very corner of the screen: its label must stay on it.
         targets << QRect(0, 0, 6, 6);
         scanner.result = windowWith(targets);
@@ -713,7 +780,10 @@ private slots:
         QVERIFY(window);
         // Nothing shows until the scan is in.
         QVERIFY(!window->isVisible());
-        connect(&backend, &Backend::ready, window, &QWindow::show);
+        connect(&backend, &Backend::ready, window, [&] {
+            backend.setScreen(QRect(0, 0, window->width(), window->height()));
+            window->show();
+        });
         backend.start();
         QVERIFY(QTest::qWaitForWindowExposed(window));
         window->requestActivate();
@@ -726,28 +796,36 @@ private slots:
                     labels << hint->property("label").toString();
             return labels;
         };
-        QCOMPARE(shown().size(), 21);
+        QCOMPARE(shown().size(), 41);
         for (QQuickItem *tag : items(window->contentItem(), "tag")) {
             const QRectF onScreen = tag->mapRectToScene(tag->boundingRect());
             QVERIFY2(QRectF(0, 0, window->width(), window->height()).contains(onScreen), "a label is off the screen");
         }
+        // Forty targets fifteen pixels apart: their tags still keep clear
+        // of each other.
+        const QList<QQuickItem *> tags = items(window->contentItem(), "tag");
+        for (int i = 0; i < tags.size(); ++i)
+            for (int j = i + 1; j < tags.size(); ++j)
+                QVERIFY2(!tags[i]->mapRectToScene(tags[i]->boundingRect())
+                              .intersects(tags[j]->mapRectToScene(tags[j]->boundingRect())),
+                         "two labels overlap");
 
         // The first key of a two-key label leaves only the labels it starts.
-        const QString last = backend.hints().at(19).toMap().value("label").toString();
+        const QString last = backend.hints().at(39).toMap().value("label").toString();
         QCOMPARE(last.size(), 2);
         QTest::keyClick(window, last[0].toLatin1());
         QCOMPARE(backend.typed(), last.left(1));
-        QVERIFY(shown().size() < 21);
+        QVERIFY(shown().size() < 41);
         for (const QString &label : shown())
             QVERIFY(label.startsWith(last[0]));
         QTest::keyClick(window, Qt::Key_Backspace);
-        QCOMPARE(shown().size(), 21);
+        QCOMPARE(shown().size(), 41);
 
         // Shift and a one-key label: the right button, on the target's middle.
         const QString first = backend.hints().first().toMap().value("label").toString();
         QCOMPARE(first.size(), 1);
         QTest::keyClick(window, Qt::Key(Qt::Key_A + (first[0].unicode() - 'a')), Qt::ShiftModifier);
-        QCOMPARE(pointer.log, QStringList{"click 119,69 button 1 x1"});
+        QCOMPARE(pointer.log, QStringList{"click 114,69 button 1 x1"});
 
         QVERIFY2(warnings.isEmpty(), qPrintable(warnings.join('\n')));
         QCoreApplication::removeTranslator(&translator);

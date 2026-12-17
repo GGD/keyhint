@@ -85,13 +85,11 @@ Window {
             Rectangle {
                 id: tag
                 objectName: "tag"
-                width: caption.implicitWidth + 8
-                height: caption.implicitHeight + 4
-                // In the middle of a small control or a grid cell, at the
-                // start of a wide one, and always whole on the screen.
-                x: Math.max(-hint.x, Math.min(win.width - width - hint.x,
-                    !backend.grid && hint.width > width * 3 ? 4 : (hint.width - width) / 2))
-                y: Math.max(-hint.y, Math.min(win.height - height - hint.y, (hint.height - height) / 2))
+                // Placed by the backend, which keeps tags off each other.
+                x: hint.modelData.tagX - hint.x
+                y: hint.modelData.tagY - hint.y
+                width: hint.modelData.tagWidth
+                height: hint.modelData.tagHeight
                 radius: Math.min(4, theme.radius)
                 color: theme.accent
                 border.color: Qt.rgba(0, 0, 0, 0.35)

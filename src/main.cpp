@@ -16,7 +16,11 @@
 
 #include <LayerShellQt/Window>
 
+#include <QPainter>
+
+#include "accessible.h"
 #include "backend.h"
+#include "visual.h"
 #include "demoscanner.h"
 #include "desktopscanner.h"
 #include "theme.h"
@@ -39,10 +43,6 @@ int printTargets(bool json, const QString &address) {
     QTextStream out(stdout), err(stderr);
     if (result.problem == ScanResult::NoWindow) {
         err << "keyhint: no window is focused\n";
-        return 1;
-    }
-    if (result.problem == ScanResult::NoAccessibility) {
-        err << "keyhint: the accessibility bus is not reachable\n";
         return 1;
     }
     const auto box = [](const QRect &rect) {
@@ -78,6 +78,20 @@ int main(int argc, char *argv[]) {
         QCoreApplication app(argc, argv);
         const qsizetype window = arguments.indexOf("--window");
         return printTargets(arguments.contains("--json"), window >= 0 ? arguments.value(window + 1) : QString());
+    }
+    if (command == "detect" && arguments.size() == 3) {
+        // For tuning the detector: boxes drawn on a picture of a screen.
+        QGuiApplication app(argc, argv);
+        QImage image(arguments.at(1));
+        const QList<QRect> found = tidyTargets(detectTargets(image));
+        image = image.convertToFormat(QImage::Format_RGB32);
+        QPainter painter(&image);
+        painter.setPen(QPen(Qt::red, 1));
+        for (const QRect &rect : found)
+            painter.drawRect(rect);
+        painter.end();
+        printf("%lld targets\n", static_cast<long long>(found.size()));
+        return image.save(arguments.at(2)) ? 0 : 1;
     }
     if (command != "hint" && command != "grid" && command != "scroll") {
         fputs(kUsage, stderr);
@@ -142,8 +156,8 @@ int main(int argc, char *argv[]) {
 
     QObject::connect(&backend, &Backend::ready, window, [&](const QRect &focused) {
         // The overlay covers the screen the focused window is on.
-        QScreen *screen = QGuiApplication::screenAt(focused.center());
-        if (!screen || focused.isEmpty())
+        QScreen *screen = focused.isEmpty() ? nullptr : QGuiApplication::screenAt(focused.center());
+        if (!screen)
             screen = QGuiApplication::primaryScreen();
         backend.setScreen(demo ? QRect() : screen->geometry());
         window->setScreen(screen);

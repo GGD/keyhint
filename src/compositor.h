@@ -1,6 +1,7 @@
 #pragma once
 
 #include <QByteArray>
+#include <QList>
 #include <QPoint>
 #include <QRect>
 #include <QString>
@@ -13,6 +14,10 @@ struct FocusedWindow {
     QRect geometry;
     bool cursorKnown = false;
     QPoint cursor;
+    // The monitor the window is on (the focused one when there is no
+    // window), and the bars and docks drawn on it above the windows.
+    QRect monitor;
+    QList<QRect> bars;
 };
 
 // Asks Hyprland, or sway when that is what is running. Blocks for the few
@@ -24,3 +29,5 @@ FocusedWindow focusedWindow(const QString &address = {});
 // The parsers behind it, apart so tests can feed them canned answers.
 FocusedWindow parseHyprlandWindow(const QByteArray &activeWindowJson, const QByteArray &cursorJson = {});
 FocusedWindow parseSwayTree(const QByteArray &treeJson);
+// Fills in the monitor and its bars from `hyprctl monitors` and `layers`.
+void parseHyprlandMonitors(FocusedWindow *window, const QByteArray &monitorsJson, const QByteArray &layersJson);

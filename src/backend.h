@@ -34,8 +34,9 @@ public:
     QString mode() const { return m_mode == Scroll ? QStringLiteral("scroll") : QStringLiteral("hint"); }
     // True while the hints are grid cells rather than the window's controls.
     bool grid() const { return m_gridStage != NoGrid; }
-    // Each hint is its label and the rectangle it points at.
-    QVariantList hints() const;
+    // Each hint is its label, the rectangle it points at, and where its
+    // tag goes (tagX, tagY, tagWidth, tagHeight) so no two tags overlap.
+    QVariantList hints() const { return m_hints; }
     QRect window() const { return m_result.window.translated(-m_screen.topLeft()); }
     QString typed() const { return m_typed; }
     // Empty, or why there is nothing to do: "no-window", "no-targets", or
@@ -49,7 +50,7 @@ signals:
     void changed();
     void typedChanged();
     // The scan is in: show the overlay on the screen holding this rectangle.
-    void ready(const QRect &window);
+    void ready(const QRect &area);
     // The overlay has to be gone before the click, or it would take it.
     void dismiss();
     void finished();
@@ -62,6 +63,7 @@ private:
     void showGrid();
     void refine(const QRect &cell);
     void click(const QPoint &position, int modifiers);
+    void layOut();
 
     Mode m_mode;
     Scanner *m_scanner;
@@ -70,6 +72,7 @@ private:
     // What the labels point at: the scan's targets, or the grid's cells.
     QList<QRect> m_targets;
     QStringList m_labels;
+    QVariantList m_hints;
     enum GridStage { NoGrid, Cells, Spots };
     GridStage m_gridStage = NoGrid;
     QRect m_cell;

@@ -16,9 +16,8 @@ short label. Type a label and it is clicked. Inspired by Vimac on the Mac.
 | `keyhint scroll` | Scrolls the focused window                                           |
 | `keyhint targets`| Prints what `keyhint` would label (`--json`, `--window <address>`)   |
 
-Hints only ever go on real controls. A window that doesn't describe its
-content (a terminal, a canvas, an application with accessibility turned off)
-says so; the grid, on its own key, reaches any point in it.
+The bar above the windows is labelled along with the focused window. The
+grid, on its own key, reaches any point no label landed on.
 
 Running `keyhint` again while it is up takes it away.
 
@@ -54,13 +53,20 @@ bindd = SUPER SHIFT, semicolon, Keyhint grid, exec, keyhint grid
 bindd = SUPER, apostrophe, Keyhint scroll, exec, keyhint scroll
 ```
 
-## What it needs from applications
+## Where the labels come from
 
-Labels come from the accessibility bus (AT-SPI), the same one screen readers
-use. GTK and Qt applications answer on it as they are. Chromium, and
-applications built on it (Electron), only describe their pages when started
-with `--force-renderer-accessibility`; for Chromium that is one line in
-`~/.config/chromium-flags.conf`.
+Two places, merged:
+
+- **What the window says about itself**, on the accessibility bus (AT-SPI),
+  the same one screen readers use. GTK and Qt answer on it as they are;
+  Chromium and Electron only describe their pages when started with
+  `--force-renderer-accessibility`. These labels sit exactly on controls.
+- **What can be seen**, in a picture of the screen taken with `grim`: runs of
+  text and icons. This is what makes it work in every window (a terminal, an
+  Electron app, a canvas) and on the bar, with nothing to set up. It can't
+  tell a link from the words around it, so a line of text is one label.
+
+What is seen is kept only where the window named nothing itself.
 
 The pointer is driven through `wlr-virtual-pointer`, which Hyprland and the
 wlroots compositors provide.
@@ -74,4 +80,4 @@ cmake --install build --prefix ~/.local
 ```
 
 Needs `qt6-base`, `qt6-declarative`, `layer-shell-qt`, `at-spi2-core`, and
-`wayland`.
+`wayland`, and `grim` at run time.

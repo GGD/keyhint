@@ -59,6 +59,40 @@ FocusedWindow parseHyprlandWindow(const QByteArray &activeWindowJson, const QByt
     return window;
 }
 
+void parseHyprlandMonitors(FocusedWindow *window, const QByteArray &monitorsJson, const QByteArray &layersJson) {
+    QString name;
+    const QJsonArray monitors = QJsonDocument::fromJson(monitorsJson).array();
+    for (const QJsonValue &value : monitors) {
+        const QJsonObject monitor = value.toObject();
+        const double scale = qMax(0.1, monitor.value("scale").toDouble(1));
+        // A monitor turned on its side swaps its width and height.
+        const bool sideways = monitor.value("transform").toInt() % 2 == 1;
+        const int width = qRound(monitor.value(sideways ? "height" : "width").toInt() / scale);
+        const int height = qRound(monitor.value(sideways ? "width" : "height").toInt() / scale);
+        const QRect geometry(monitor.value("x").toInt(), monitor.value("y").toInt(), width, height);
+        const bool holdsWindow = window->valid && geometry.contains(window->geometry.center());
+        if (holdsWindow || (!window->valid && monitor.value("focused").toBool()) || name.isEmpty()) {
+            name = monitor.value("name").toString();
+            window->monitor = geometry;
+            if (holdsWindow)
+                break;
+        }
+    }
+
+    // Level 2 is "top": bars, docks, and panels, drawn above windows. What
+    // covers most of the monitor is a backdrop or a veil, not a bar.
+    const QJsonArray top = QJsonDocument::fromJson(layersJson).object().value(name).toObject()
+                               .value("levels").toObject().value("2").toArray();
+    for (const QJsonValue &value : top) {
+        const QJsonObject layer = value.toObject();
+        const QRect rect(layer.value("x").toInt(), layer.value("y").toInt(), layer.value("w").toInt(),
+                         layer.value("h").toInt());
+        const bool veil = qint64(rect.width()) * rect.height() * 2 > qint64(window->monitor.width()) * window->monitor.height();
+        if (!rect.isEmpty() && !veil && layer.value("namespace").toString() != "keyhint")
+            window->bars << rect;
+    }
+}
+
 FocusedWindow parseSwayTree(const QByteArray &treeJson) {
     FocusedWindow window;
     const QJsonObject node = focusedNode(QJsonDocument::fromJson(treeJson).object());
@@ -77,12 +111,18 @@ FocusedWindow focusedWindow(const QString &address) {
     if (qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE") && !address.isEmpty()) {
         const QJsonArray clients = QJsonDocument::fromJson(askHyprland("j/clients")).array();
         for (const QJsonValue &client : clients)
-            if (client.toObject().value("address").toString() == address)
-                return parseHyprlandWindow(QJsonDocument(client.toObject()).toJson());
+            if (client.toObject().value("address").toString() == address) {
+                FocusedWindow window = parseHyprlandWindow(QJsonDocument(client.toObject()).toJson());
+                parseHyprlandMonitors(&window, askHyprland("j/monitors"), askHyprland("j/layers"));
+                return window;
+            }
         return {};
     }
-    if (qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE"))
-        return parseHyprlandWindow(askHyprland("j/activewindow"), askHyprland("j/cursorpos"));
+    if (qEnvironmentVariableIsSet("HYPRLAND_INSTANCE_SIGNATURE")) {
+        FocusedWindow window = parseHyprlandWindow(askHyprland("j/activewindow"), askHyprland("j/cursorpos"));
+        parseHyprlandMonitors(&window, askHyprland("j/monitors"), askHyprland("j/layers"));
+        return window;
+    }
 
     // sway can't say where the pointer is, so cursorKnown stays false.
     QProcess swaymsg;

@@ -1,5 +1,7 @@
 #include "backend.h"
 
+#include <QFont>
+#include <QFontMetricsF>
 #include <QVariantMap>
 
 #include "labels.h"
@@ -47,27 +49,79 @@ void Backend::start() {
 
 void Backend::setScreen(const QRect &geometry) {
     m_screen = geometry;
+    layOut();
     emit changed();
 }
 
-QVariantList Backend::hints() const {
-    QVariantList hints;
+// Works out where every tag goes. A tag wants to sit on its target, but
+// targets come close together (a row of small icons, lines of a list), so
+// a tag that would cover one already placed tries the spots around its
+// target instead.
+void Backend::layOut() {
+    QFont font("monospace");
+    font.setPixelSize(13);
+    font.setBold(true);
+    const QFontMetricsF metrics(font);
+    const double key = metrics.horizontalAdvance('M'), tall = qCeil(metrics.height()) + 4;
+    const QRectF screen = m_screen.isEmpty() ? QRectF() : QRectF(QPointF(0, 0), QSizeF(m_screen.size()));
+
+    QList<QRectF> placed;
+    m_hints.clear();
     for (int i = 0; i < m_labels.size(); ++i) {
-        const QRect rect = m_targets.at(i).translated(-m_screen.topLeft());
-        hints << QVariantMap{{"label", m_labels.at(i)},
-                             {"x", rect.x()},
-                             {"y", rect.y()},
-                             {"width", rect.width()},
-                             {"height", rect.height()}};
+        const QRectF target = m_targets.at(i).translated(-m_screen.topLeft());
+        const double wide = qCeil(key * m_labels.at(i).size()) + 8;
+        const double middle = target.y() + (target.height() - tall) / 2;
+        // In the middle of a small target or a grid cell, at the start of
+        // a wide one; then beside it, below it, above it, after it.
+        const bool inside = m_gridStage != NoGrid || target.width() <= wide * 3;
+        const QList<QPointF> spots{
+            {inside ? target.x() + (target.width() - wide) / 2 : target.x() + 4, middle},
+            {target.x() - wide - 1, middle},
+            {target.x(), target.bottom() + 1},
+            {target.x(), target.y() - tall - 1},
+            {target.right() + 1, middle},
+            {target.x() - wide - 1, target.bottom() + 1},
+            {target.x() - wide - 1, target.y() - tall - 1},
+        };
+        QRectF best;
+        double leastCovered = -1;
+        for (const QPointF &spot : spots) {
+            QRectF tag(spot, QSizeF(wide, tall));
+            // Always whole on the screen.
+            if (!screen.isEmpty()) {
+                tag.moveLeft(qBound(0.0, tag.x(), qMax(0.0, screen.width() - wide)));
+                tag.moveTop(qBound(0.0, tag.y(), qMax(0.0, screen.height() - tall)));
+            }
+            double covered = 0;
+            for (const QRectF &other : std::as_const(placed)) {
+                const QRectF shared = tag.intersected(other);
+                covered += shared.width() * shared.height();
+            }
+            if (leastCovered < 0 || covered < leastCovered) {
+                leastCovered = covered;
+                best = tag;
+            }
+            if (covered == 0)
+                break;
+        }
+        placed << best;
+        m_hints << QVariantMap{{"label", m_labels.at(i)},
+                               {"x", target.x()},
+                               {"y", target.y()},
+                               {"width", target.width()},
+                               {"height", target.height()},
+                               {"tagX", best.x()},
+                               {"tagY", best.y()},
+                               {"tagWidth", best.width()},
+                               {"tagHeight", best.height()}};
     }
-    return hints;
 }
 
 void Backend::fail(const QString &problem) {
     m_problem = problem;
     m_giveUp.start();
     emit changed();
-    emit ready(m_result.window);
+    emit ready(m_result.monitor.isEmpty() ? m_result.window : m_result.monitor);
 }
 
 void Backend::scanned(const ScanResult &result) {
@@ -77,6 +131,8 @@ void Backend::scanned(const ScanResult &result) {
     if (!m_pointer->available())
         return fail("no-pointer");
 
+    if (m_mode != Hint && result.window.isEmpty())
+        return fail("no-window");
     if (m_mode == Scroll) {
         // The wheel turns whatever is under the pointer, so bring it to the
         // focused window unless it is there already.
@@ -93,8 +149,9 @@ void Backend::scanned(const ScanResult &result) {
         m_targets = result.targets;
         m_labels = hintLabels(m_targets.size());
     }
+    layOut();
     emit changed();
-    emit ready(result.window);
+    emit ready(result.monitor.isEmpty() ? result.window : result.monitor);
 }
 
 void Backend::showGrid() {
@@ -113,6 +170,7 @@ void Backend::showGrid() {
             for (int column = 0; column < columns; ++column)
                 m_labels << QString(kHintAlphabet.at(row)) + kHintAlphabet.at(column);
     }
+    layOut();
     if (!m_typed.isEmpty()) {
         m_typed.clear();
         emit typedChanged();
@@ -125,6 +183,7 @@ void Backend::refine(const QRect &cell) {
     m_targets = divide(cell, kSpotColumns, kSpotRows);
     m_labels = hintLabels(m_targets.size());
     m_typed.clear();
+    layOut();
     emit typedChanged();
     emit changed();
 }

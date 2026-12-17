@@ -9,10 +9,13 @@
 // What a scan of the desktop found. Rectangles are in the compositor's
 // layout coordinates, the same space monitors are placed in.
 struct ScanResult {
-    enum Problem { None, NoWindow, NoAccessibility };
+    enum Problem { None, NoWindow };
 
     Problem problem = None;
+    // Empty when no window has the keyboard, which still leaves the bar.
     QRect window;
+    // The monitor all of it is on, when the compositor says.
+    QRect monitor;
     QList<QRect> targets;
     // Where the pointer is, when the compositor can say.
     bool cursorKnown = false;
