@@ -312,6 +312,39 @@ private slots:
         QVERIFY(found[2].intersects(QRect(500, 120, 18, 18)) && found[2].width() < 30);
     }
 
+    void linksInASentenceAreSeen() {
+        QImage image(900, 120, QImage::Format_RGB32);
+        image.fill(QColor("#ffffff"));
+        QPainter painter(&image);
+        QFont font;
+        font.setPixelSize(16);
+        painter.setFont(font);
+        const QFontMetrics metrics(font);
+        // A long sentence with two links in it, and a plain one below.
+        int x = 20;
+        QList<QRect> drawn;
+        const QList<QPair<QString, bool>> words{{"Read the ", false}, {"installation guide", true},
+            {" before you start, or ask in the ", false}, {"forum", true}, {" when something is unclear to you.", false}};
+        for (const auto &[text, link] : words) {
+            painter.setPen(link ? QColor("#0b57d0") : QColor("#202020"));
+            painter.drawText(QPoint(x, 40), text);
+            if (link)
+                drawn << QRect(x, 24, metrics.horizontalAdvance(text), 22);
+            x += metrics.horizontalAdvance(text);
+        }
+        painter.setPen(QColor("#202020"));
+        painter.drawText(QPoint(20, 90), "Nothing on this second line of the paragraph can be clicked, however long it runs on.");
+        painter.end();
+
+        const QList<QRect> found = tidyTargets(detectTargets(image));
+        // The two links, and none of the words around them.
+        QCOMPARE(found.size(), 2);
+        for (int i = 0; i < 2; ++i) {
+            QVERIFY2(drawn[i].adjusted(-3, -3, 3, 3).contains(found[i]), "a link's box strays off the link");
+            QVERIFY(found[i].width() > drawn[i].width() * 0.8);
+        }
+    }
+
     void aBarAloneCanBeHinted() {
         // No window has the keyboard, but the scan saw the bar.
         FakeScanner scanner;

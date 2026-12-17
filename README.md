@@ -65,8 +65,8 @@ Two places, merged:
 - **What can be seen**, in a picture of the screen taken with `grim`: runs of
   text and icons. This is what makes it work in every window (a terminal, an
   Electron app, a canvas) and on the bar, with nothing to set up. Running
-  text (a paragraph, a terminal's output) is left alone; a link inside a
-  sentence can't be told from the words around it.
+  text (a paragraph, a terminal's output) is left alone, except for the
+  links in it, which are told from the words around them by their colour.
 
 What is seen is kept only where the window named nothing itself.
 

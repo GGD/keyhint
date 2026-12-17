@@ -1,6 +1,6 @@
 #include "visual.h"
 
-#include <QVarLengthArray>
+#include <QColor>
 
 #include <algorithm>
 #include <cstdlib>
@@ -28,6 +28,93 @@ constexpr int kMostTargets = 600;
 // Pieces of one line of running text sit this close; separate controls on a
 // row (tabs, toolbar buttons) sit further apart.
 constexpr int kSameSentence = 22;
+// A line at least this long may be a sentence with links in it; a link is
+// at least this wide.
+constexpr int kShortestSentence = 120, kNarrowestLink = 14;
+
+// The links in a line of text: stretches written in a colour of their own
+// while the words around them are plain. `line` is the box around the whole
+// line, in the image's pixels. Nothing comes back for a line that is all
+// one colour, or coloured all over (highlighted code), or whose coloured
+// part is solid rather than lettering (an icon, a thumbnail).
+QList<QRect> linksIn(const QImage &image, const QRect &line, int joinAcross, int narrowest) {
+    constexpr int kClasses = 7; // plain, then six hues
+    const int width = line.width(), height = line.height();
+
+    // The background is the commonest colour, coarsely.
+    std::vector<int> seen(4096, 0);
+    for (int y = 0; y < height; ++y) {
+        const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(line.y() + y)) + line.x();
+        for (int x = 0; x < width; ++x)
+            ++seen[(qRed(row[x]) >> 4) << 8 | (qGreen(row[x]) >> 4) << 4 | qBlue(row[x]) >> 4];
+    }
+    const int commonest = int(std::max_element(seen.begin(), seen.end()) - seen.begin());
+    const int backRed = (commonest >> 8) * 17, backGreen = (commonest >> 4 & 15) * 17, backBlue = (commonest & 15) * 17;
+
+    // Sort the ink by colour, column by column. Only pixels well off the
+    // background count, which leaves out the blended edges of letters.
+    std::vector<uchar> kind(size_t(width) * height, 255);
+    std::vector<int> columns(size_t(kClasses) * width, 0);
+    int total[kClasses] = {};
+    for (int y = 0; y < height; ++y) {
+        const QRgb *row = reinterpret_cast<const QRgb *>(image.constScanLine(line.y() + y)) + line.x();
+        for (int x = 0; x < width; ++x) {
+            const int red = qRed(row[x]), green = qGreen(row[x]), blue = qBlue(row[x]);
+            if (std::abs(red - backRed) + std::abs(green - backGreen) + std::abs(blue - backBlue) < 150)
+                continue;
+            const int most = qMax(red, qMax(green, blue)), least = qMin(red, qMin(green, blue));
+            const int which = most - least < 56 ? 0 : 1 + QColor(row[x]).hsvHue() / 60 % 6;
+            kind[size_t(y) * width + x] = uchar(which);
+            ++columns[size_t(which) * width + x];
+            ++total[which];
+        }
+    }
+    const int ink = std::accumulate(total, total + kClasses, 0);
+    // Links stand out from plain words; with no plain words there is
+    // nothing to stand out from.
+    if (ink < 40 || total[0] * 12 < ink)
+        return {};
+
+    QList<QRect> links;
+    for (int which = 1; which < kClasses; ++which) {
+        if (total[which] < 20)
+            continue;
+        const int *column = &columns[size_t(which) * width];
+        for (int x = 0; x < width;) {
+            if (!column[x]) {
+                ++x;
+                continue;
+            }
+            int end = x, last = x;
+            for (; end < width && end - last <= joinAcross; ++end)
+                if (column[end])
+                    last = end;
+            const QRect run(x, 0, last - x + 1, height);
+            x = last + 1;
+            if (run.width() < narrowest)
+                continue;
+            int own = 0, other = 0, top = height, bottom = -1;
+            for (int y = 0; y < height; ++y) {
+                for (int i = run.left(); i <= run.right(); ++i) {
+                    const uchar k = kind[size_t(y) * width + i];
+                    if (k == which) {
+                        ++own;
+                        top = qMin(top, y);
+                        bottom = qMax(bottom, y);
+                    } else if (k != 255) {
+                        ++other;
+                    }
+                }
+            }
+            // Mostly this colour, and lettering rather than a filled block.
+            if (own * 10 < (own + other) * 7 || own * 2 > run.width() * (bottom - top + 1))
+                continue;
+            links << QRect(line.x() + run.x(), line.y() + top, run.width(), bottom - top + 1);
+        }
+    }
+    // Colour all along the line is highlighting, not links.
+    return links.size() <= 3 ? links : QList<QRect>();
+}
 
 int find(std::vector<int> &parent, int i) {
     while (parent[i] != i) {
@@ -46,6 +133,7 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale) {
     const int maxWidth = scaled(kMaxWidth), maxHeight = scaled(kMaxHeight);
     const int sameSentence = scaled(kSameSentence), pictureSide = scaled(kPictureSide);
     const QImage image = source.convertToFormat(QImage::Format_Grayscale8);
+    const QImage colour = source.convertToFormat(QImage::Format_RGB32);
     const int width = image.width(), height = image.height();
     if (width < 3 || height < 3)
         return {};
@@ -178,6 +266,7 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale) {
     // terminal's output. It shows as shapes strung closely along one line
     // for longer than any control is wide, and the whole string goes.
     QList<bool> prose(shapes.size(), false);
+    QList<QRect> links;
     if (!dense) {
         QList<int> order(shapes.size());
         std::iota(order.begin(), order.end(), 0);
@@ -203,6 +292,16 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale) {
             if (reach.width() > maxWidth)
                 for (int member : std::as_const(line))
                     prose[member] = true;
+            // The links in a sentence are what there is to click in it, so
+            // they stand in for the pieces of the sentence they are in.
+            if (reach.width() >= scaled(kShortestSentence) && reach.height() <= maxHeight) {
+                const QList<QRect> found = linksIn(colour, reach, joinAcross, scaled(kNarrowestLink));
+                for (const QRect &link : found)
+                    for (int member : std::as_const(line))
+                        if (shapes[member].intersects(link))
+                            prose[member] = true;
+                links += found;
+            }
         }
     }
 
@@ -210,5 +309,6 @@ QList<QRect> detectTargets(const QImage &source, bool dense, double scale) {
     for (int i = 0; i < shapes.size() && targets.size() < kMostTargets; ++i)
         if (!prose[i] && shapes[i].width() <= maxWidth)
             targets << shapes[i];
+    targets += links;
     return targets;
 }
