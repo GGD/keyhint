@@ -1,0 +1,188 @@
+// keyhint — click and scroll any window from the keyboard.
+
+#include <QGuiApplication>
+#include <QJsonArray>
+#include <QJsonDocument>
+#include <QJsonObject>
+#include <QLocalServer>
+#include <QLocalSocket>
+#include <QQmlApplicationEngine>
+#include <QQmlContext>
+#include <QQuickWindow>
+#include <QScreen>
+#include <QTextStream>
+#include <QTimer>
+#include <QUrl>
+
+#include <LayerShellQt/Window>
+
+#include "backend.h"
+#include "demoscanner.h"
+#include "desktopscanner.h"
+#include "theme.h"
+#include "translator.h"
+#include "waylandpointer.h"
+
+namespace {
+
+const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json]]\n"
+                     "\n"
+                     "  hint     Label what can be clicked in the focused window (the default)\n"
+                     "  grid     Label a grid over the focused window, to reach any point in it\n"
+                     "  scroll   Scroll the focused window with j k h l d u g G\n"
+                     "  targets  Print what hint would label, without showing anything\n";
+
+// What `hint` would label, for scripts and for finding out why an
+// application shows no hints. Needs no display.
+int printTargets(bool json) {
+    const ScanResult result = DesktopScanner::scan(true);
+    QTextStream out(stdout), err(stderr);
+    if (result.problem == ScanResult::NoWindow) {
+        err << "keyhint: no window is focused\n";
+        return 1;
+    }
+    if (result.problem == ScanResult::NoAccessibility) {
+        err << "keyhint: the accessibility bus is not reachable\n";
+        return 1;
+    }
+    const auto box = [](const QRect &rect) {
+        return QJsonObject{{"x", rect.x()}, {"y", rect.y()}, {"width", rect.width()}, {"height", rect.height()}};
+    };
+    if (json) {
+        QJsonArray targets;
+        for (const QRect &target : result.targets)
+            targets << box(target);
+        out << QJsonDocument(QJsonObject{{"window", box(result.window)}, {"targets", targets}}).toJson();
+    } else {
+        for (const QRect &target : result.targets)
+            out << target.x() << ' ' << target.y() << ' ' << target.width() << ' ' << target.height() << '\n';
+    }
+    return 0;
+}
+
+} // namespace
+
+int main(int argc, char *argv[]) {
+    // Commands that show nothing are answered before Qt looks for a display.
+    const QStringList arguments(argv + 1, argv + argc);
+    const QString command = arguments.value(0, "hint");
+    if (command == "--help" || command == "-h") {
+        fputs(kUsage, stdout);
+        return 0;
+    }
+    if (command == "--version") {
+        puts("keyhint 0.1.0");
+        return 0;
+    }
+    if (command == "targets") {
+        QCoreApplication app(argc, argv);
+        return printTargets(arguments.contains("--json"));
+    }
+    if (command != "hint" && command != "grid" && command != "scroll") {
+        fputs(kUsage, stderr);
+        return 1;
+    }
+
+    QGuiApplication app(argc, argv);
+    app.setApplicationName("keyhint");
+    app.setApplicationVersion("0.1.0");
+    app.setDesktopFileName("keyhint");
+    qRegisterMetaType<ScanResult>();
+
+    // The key that brought the overlay up also takes it away: a second
+    // keyhint finds the first listening, which ends it, and leaves.
+    const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT");
+    const bool demo = !shot.isEmpty();
+    QLocalServer running;
+    if (!demo) {
+        const QString name = qEnvironmentVariable("XDG_RUNTIME_DIR", "/tmp") + "/keyhint.sock";
+        QLocalSocket other;
+        other.connectToServer(name);
+        if (other.waitForConnected(200))
+            return 0;
+        // Nobody answered, so a file there is left over from a crash.
+        QLocalServer::removeServer(name);
+        running.listen(name);
+        QObject::connect(&running, &QLocalServer::newConnection, &app, &QCoreApplication::quit);
+    }
+
+    // Installed before anything is translated, and every qsTr() binding is
+    // re-evaluated when the Omarchy language changes.
+    Translator translator;
+    app.installTranslator(&translator);
+    Theme theme;
+
+    // `omarchy agent look app` draws the overlay offscreen, where there is
+    // no desktop to scan, so it gets a made-up window.
+    std::unique_ptr<Scanner> scanner;
+    std::unique_ptr<Pointer> pointer;
+    if (demo) {
+        scanner = std::make_unique<DemoScanner>();
+        pointer = std::make_unique<DemoPointer>();
+    } else {
+        scanner = std::make_unique<DesktopScanner>();
+        pointer = std::make_unique<WaylandPointer>();
+    }
+    Backend backend(command == "scroll" ? Backend::Scroll : command == "grid" ? Backend::Grid : Backend::Hint,
+                    scanner.get(), pointer.get());
+
+    QQmlApplicationEngine engine;
+    QObject::connect(&translator, &Translator::changed, &engine, &QQmlEngine::retranslate);
+    engine.rootContext()->setContextProperty("translator", &translator);
+    engine.rootContext()->setContextProperty("theme", &theme);
+    engine.rootContext()->setContextProperty("backend", &backend);
+    engine.rootContext()->setContextProperty("demo", demo);
+    engine.load(QUrl("qrc:/Main.qml"));
+    if (engine.rootObjects().isEmpty())
+        return 1;
+    auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().constFirst());
+    if (!window)
+        return 1;
+
+    QObject::connect(&backend, &Backend::ready, window, [&](const QRect &focused) {
+        // The overlay covers the screen the focused window is on.
+        QScreen *screen = QGuiApplication::screenAt(focused.center());
+        if (!screen || focused.isEmpty())
+            screen = QGuiApplication::primaryScreen();
+        backend.setScreen(demo ? QRect() : screen->geometry());
+        window->setScreen(screen);
+        if (QGuiApplication::platformName() == "wayland") {
+            // Above everything, with the keyboard to itself until it closes.
+            auto *layer = LayerShellQt::Window::get(window);
+            layer->setScreen(screen);
+            layer->setLayer(LayerShellQt::Window::LayerOverlay);
+            layer->setAnchors(LayerShellQt::Window::Anchors(LayerShellQt::Window::AnchorTop | LayerShellQt::Window::AnchorBottom
+                                                            | LayerShellQt::Window::AnchorLeft | LayerShellQt::Window::AnchorRight));
+            layer->setExclusiveZone(-1);
+            layer->setKeyboardInteractivity(LayerShellQt::Window::KeyboardInteractivityExclusive);
+            layer->setScope("keyhint");
+        }
+        window->show();
+    });
+    // Destroying the surface, rather than hiding it, puts the request on
+    // the wire ahead of the click that follows.
+    QObject::connect(&backend, &Backend::dismiss, window, &QWindow::destroy);
+    QObject::connect(&backend, &Backend::finished, &app, &QCoreApplication::quit, Qt::QueuedConnection);
+
+    if (demo) {
+        const QStringList size = qEnvironmentVariable("OMARCHY_LOOK_SIZE").split('x');
+        if (size.size() == 2)
+            window->resize(size[0].toInt(), size[1].toInt());
+        // The keys to type, as the look's --keys gives them.
+        const QStringList keys = qEnvironmentVariable("OMARCHY_LOOK_KEYS").split(' ', Qt::SkipEmptyParts);
+        for (int i = 0; i < keys.size(); ++i) {
+            QTimer::singleShot(800 + i * 300, &app, [&backend, sequence = QKeySequence(keys[i])] {
+                if (!sequence.isEmpty())
+                    backend.key(sequence[0].key(), QString(), sequence[0].keyboardModifiers());
+            });
+        }
+        const int delay = qEnvironmentVariableIsSet("OMARCHY_LOOK_DELAY_MS") ? qEnvironmentVariableIntValue("OMARCHY_LOOK_DELAY_MS") : 1500;
+        QTimer::singleShot(800 + keys.size() * 300 + delay, &app, [window, shot] {
+            window->grabWindow().save(shot);
+            QCoreApplication::quit();
+        });
+    }
+
+    backend.start();
+    return app.exec();
+}

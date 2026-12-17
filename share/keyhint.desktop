@@ -1,0 +1,24 @@
+[Desktop Entry]
+Type=Application
+Name=Keyhint
+Comment=Click and scroll any window from the keyboard
+Comment[da]=Klik og rul i ethvert vindue fra tastaturet
+Comment[zh_TW]=用鍵盤點擊與捲動任何視窗
+Exec=keyhint hint
+Icon=keyhint
+Terminal=false
+Categories=Utility;Accessibility;
+StartupWMClass=keyhint
+Actions=grid;scroll;
+
+[Desktop Action grid]
+Name=Grid
+Name[da]=Gitter
+Name[zh_TW]=格線
+Exec=keyhint grid
+
+[Desktop Action scroll]
+Name=Scroll
+Name[da]=Rul
+Name[zh_TW]=捲動
+Exec=keyhint scroll

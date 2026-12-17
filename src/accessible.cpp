@@ -1,0 +1,311 @@
+// GLib's headers use `signals` as a member name, which Qt defines as a
+// macro, so they come before anything from Qt.
+#include <atspi/atspi.h>
+
+#include "accessible.h"
+
+#include <QElapsedTimer>
+
+#include <algorithm>
+
+namespace {
+
+struct Walk {
+    QList<QRect> targets;
+    QRect bounds;
+    // The rectangle, in the application's own coordinates, that the
+    // compositor's window covers, and how many pixels one of its units is.
+    QRectF content;
+    double scale = 1;
+    QElapsedTimer clock;
+    int visited = 0;
+};
+
+// A stuck application must not hold the hints back for long.
+constexpr int kDeadlineMs = 1200;
+constexpr int kMaxNodes = 8000;
+constexpr int kMaxChildren = 600;
+constexpr int kMaxDepth = 80;
+
+bool clickableRole(AtspiRole role) {
+    switch (role) {
+    case ATSPI_ROLE_BUTTON:
+    case ATSPI_ROLE_PUSH_BUTTON_MENU:
+    case ATSPI_ROLE_TOGGLE_BUTTON:
+    case ATSPI_ROLE_SWITCH:
+    case ATSPI_ROLE_CHECK_BOX:
+    case ATSPI_ROLE_RADIO_BUTTON:
+    case ATSPI_ROLE_LINK:
+    case ATSPI_ROLE_MENU:
+    case ATSPI_ROLE_MENU_ITEM:
+    case ATSPI_ROLE_CHECK_MENU_ITEM:
+    case ATSPI_ROLE_RADIO_MENU_ITEM:
+    case ATSPI_ROLE_TEAROFF_MENU_ITEM:
+    case ATSPI_ROLE_PAGE_TAB:
+    case ATSPI_ROLE_COMBO_BOX:
+    case ATSPI_ROLE_ENTRY:
+    case ATSPI_ROLE_PASSWORD_TEXT:
+    case ATSPI_ROLE_SPIN_BUTTON:
+    case ATSPI_ROLE_SLIDER:
+    case ATSPI_ROLE_LIST_ITEM:
+    case ATSPI_ROLE_TREE_ITEM:
+    case ATSPI_ROLE_COLUMN_HEADER:
+    case ATSPI_ROLE_TABLE_COLUMN_HEADER:
+        return true;
+    default:
+        return false;
+    }
+}
+
+// Roles that hold other things: focusable, but clicking their middle means
+// nothing, and their children get hints of their own.
+bool containerRole(AtspiRole role) {
+    switch (role) {
+    case ATSPI_ROLE_APPLICATION:
+    case ATSPI_ROLE_FRAME:
+    case ATSPI_ROLE_WINDOW:
+    case ATSPI_ROLE_DIALOG:
+    case ATSPI_ROLE_ALERT:
+    case ATSPI_ROLE_FILLER:
+    case ATSPI_ROLE_PANEL:
+    case ATSPI_ROLE_ROOT_PANE:
+    case ATSPI_ROLE_LAYERED_PANE:
+    case ATSPI_ROLE_GLASS_PANE:
+    case ATSPI_ROLE_OPTION_PANE:
+    case ATSPI_ROLE_SCROLL_PANE:
+    case ATSPI_ROLE_SPLIT_PANE:
+    case ATSPI_ROLE_VIEWPORT:
+    case ATSPI_ROLE_INTERNAL_FRAME:
+    case ATSPI_ROLE_DOCUMENT_FRAME:
+    case ATSPI_ROLE_DOCUMENT_WEB:
+    case ATSPI_ROLE_DOCUMENT_TEXT:
+    case ATSPI_ROLE_DOCUMENT_EMAIL:
+    case ATSPI_ROLE_DOCUMENT_SPREADSHEET:
+    case ATSPI_ROLE_DOCUMENT_PRESENTATION:
+    case ATSPI_ROLE_LIST:
+    case ATSPI_ROLE_LIST_BOX:
+    case ATSPI_ROLE_TREE:
+    case ATSPI_ROLE_TREE_TABLE:
+    case ATSPI_ROLE_TABLE:
+    case ATSPI_ROLE_TABLE_ROW:
+    case ATSPI_ROLE_TOOL_BAR:
+    case ATSPI_ROLE_MENU_BAR:
+    case ATSPI_ROLE_POPUP_MENU:
+    case ATSPI_ROLE_PAGE_TAB_LIST:
+    case ATSPI_ROLE_GROUPING:
+    case ATSPI_ROLE_SECTION:
+    case ATSPI_ROLE_FORM:
+    case ATSPI_ROLE_LANDMARK:
+    case ATSPI_ROLE_SCROLL_BAR:
+    case ATSPI_ROLE_SEPARATOR:
+    case ATSPI_ROLE_TITLE_BAR:
+    case ATSPI_ROLE_STATUS_BAR:
+        return true;
+    default:
+        return false;
+    }
+}
+
+bool windowExtents(AtspiAccessible *node, QRect *rect) {
+    AtspiComponent *component = atspi_accessible_get_component_iface(node);
+    if (!component)
+        return false;
+    AtspiRect *extents = atspi_component_get_extents(component, ATSPI_COORD_TYPE_WINDOW, nullptr);
+    g_object_unref(component);
+    if (!extents)
+        return false;
+    *rect = QRect(extents->x, extents->y, extents->width, extents->height);
+    g_free(extents);
+    return true;
+}
+
+// Where the window's content really is. A toolkit's idea of its window can
+// be larger than what the compositor shows (Chromium counts the shadow it
+// would draw, even when it draws none) and in other units (Chromium again,
+// scaled by the desktop's text size). The first thing inside the frame that
+// sits at an even margin from all four sides is the content.
+QRectF contentRect(AtspiAccessible *frame, const QRect &frameRect) {
+    QList<AtspiAccessible *> queue{static_cast<AtspiAccessible *>(g_object_ref(frame))};
+    QRectF content = frameRect;
+    bool found = false;
+    for (int looked = 0; !queue.isEmpty() && looked < 40; ++looked) {
+        AtspiAccessible *node = queue.takeFirst();
+        QRect rect;
+        if (!found && node != frame && windowExtents(node, &rect)) {
+            const int margin = rect.x() - frameRect.x();
+            if (margin > 0 && margin <= 64 && rect.y() - frameRect.y() == margin
+                && frameRect.right() - rect.right() == margin && frameRect.bottom() - rect.bottom() == margin) {
+                content = rect;
+                found = true;
+            }
+        }
+        if (!found && (node == frame || rect == frameRect)) {
+            const int children = qMin(atspi_accessible_get_child_count(node, nullptr), 12);
+            for (int i = 0; i < children; ++i)
+                if (AtspiAccessible *child = atspi_accessible_get_child_at_index(node, i, nullptr))
+                    queue << child;
+        }
+        g_object_unref(node);
+    }
+    return content;
+}
+
+void walk(AtspiAccessible *node, Walk &state, int depth, bool inWeb = false) {
+    if (depth > kMaxDepth || ++state.visited > kMaxNodes || state.clock.elapsed() > kDeadlineMs)
+        return;
+
+    AtspiStateSet *states = atspi_accessible_get_state_set(node);
+    const bool showing = atspi_state_set_contains(states, ATSPI_STATE_SHOWING)
+                         && atspi_state_set_contains(states, ATSPI_STATE_VISIBLE);
+    const bool focusable = atspi_state_set_contains(states, ATSPI_STATE_FOCUSABLE);
+    const bool editable = atspi_state_set_contains(states, ATSPI_STATE_EDITABLE);
+    const bool enabled = atspi_state_set_contains(states, ATSPI_STATE_ENABLED)
+                         || atspi_state_set_contains(states, ATSPI_STATE_SENSITIVE);
+    const bool ownsChildren = atspi_state_set_contains(states, ATSPI_STATE_MANAGES_DESCENDANTS);
+    g_object_unref(states);
+
+    // What is hidden hides everything in it; the window itself is taken as
+    // shown, since the compositor says it has the keyboard.
+    if (depth > 0 && !showing)
+        return;
+
+    const AtspiRole role = atspi_accessible_get_role(node, nullptr);
+    const bool wanted = depth > 0 && enabled
+                        && (clickableRole(role) || ((focusable || editable) && !containerRole(role)));
+    if (wanted) {
+        QRect rect;
+        if (windowExtents(node, &rect)) {
+            // A web page is already in pixels, and only shifted by where
+            // the content starts; everything else is in the toolkit's units.
+            const QPointF origin = state.content.topLeft();
+            const QRectF placed = inWeb ? QRectF(rect).translated(-origin * state.scale)
+                                        : QRectF((rect.x() - origin.x()) * state.scale,
+                                                 (rect.y() - origin.y()) * state.scale,
+                                                 rect.width() * state.scale, rect.height() * state.scale);
+            rect = placed.toRect().intersected(state.bounds);
+            if (rect.width() >= 4 && rect.height() >= 4)
+                state.targets << rect;
+        }
+    }
+
+    if (ownsChildren)
+        return;
+    const int children = qMin(atspi_accessible_get_child_count(node, nullptr), kMaxChildren);
+    for (int i = 0; i < children; ++i) {
+        if (AtspiAccessible *child = atspi_accessible_get_child_at_index(node, i, nullptr)) {
+            walk(child, state, depth + 1, inWeb || role == ATSPI_ROLE_DOCUMENT_WEB);
+            g_object_unref(child);
+        }
+    }
+}
+
+QString nameOf(AtspiAccessible *node) {
+    gchar *name = atspi_accessible_get_name(node, nullptr);
+    const QString text = QString::fromUtf8(name);
+    g_free(name);
+    return text;
+}
+
+// The application's window on the bus that is the one the compositor
+// focused: the active one, else the one with its title, else the only one.
+AtspiAccessible *findWindow(AtspiAccessible *application, const QString &title) {
+    AtspiAccessible *active = nullptr, *titled = nullptr, *only = nullptr;
+    int shown = 0;
+    const int count = atspi_accessible_get_child_count(application, nullptr);
+    for (int i = 0; i < count; ++i) {
+        AtspiAccessible *window = atspi_accessible_get_child_at_index(application, i, nullptr);
+        if (!window)
+            continue;
+        AtspiStateSet *states = atspi_accessible_get_state_set(window);
+        const bool isActive = atspi_state_set_contains(states, ATSPI_STATE_ACTIVE);
+        const bool isShown = atspi_state_set_contains(states, ATSPI_STATE_SHOWING);
+        g_object_unref(states);
+        if (isActive && !active)
+            active = static_cast<AtspiAccessible *>(g_object_ref(window));
+        if (!title.isEmpty() && nameOf(window) == title && !titled)
+            titled = static_cast<AtspiAccessible *>(g_object_ref(window));
+        if (isShown && ++shown == 1)
+            only = static_cast<AtspiAccessible *>(g_object_ref(window));
+        g_object_unref(window);
+    }
+    // A title match beats "active": an application with two windows can
+    // leave the flag on the one that lost the keyboard.
+    AtspiAccessible *found = titled ? titled : active ? active : shown == 1 ? only : nullptr;
+    if (found)
+        g_object_ref(found);
+    for (AtspiAccessible *candidate : {active, titled, only})
+        if (candidate)
+            g_object_unref(candidate);
+    return found;
+}
+
+} // namespace
+
+AccessibleScan scanAccessibleWindow(qint64 pid, const QString &title, const QSize &size) {
+    AccessibleScan scan;
+
+    // libatspi dispatches on a GLib main context; one of its own keeps it
+    // off the GUI thread's, where Qt runs GLib's default context.
+    static GMainContext *context = g_main_context_new();
+    atspi_set_main_context(context);
+    // atspi_init() aborts the process when the bus is not there, so ask first.
+    if (!atspi_get_a11y_bus())
+        return scan;
+    atspi_init();
+    atspi_set_timeout(400, 1500);
+    scan.reachable = true;
+
+    Walk state;
+    state.bounds = QRect(QPoint(0, 0), size);
+    state.clock.start();
+
+    AtspiAccessible *desktop = atspi_get_desktop(0);
+    if (!desktop)
+        return scan;
+    const int applications = atspi_accessible_get_child_count(desktop, nullptr);
+    for (int i = 0; i < applications && !scan.windowFound; ++i) {
+        AtspiAccessible *application = atspi_accessible_get_child_at_index(desktop, i, nullptr);
+        if (!application)
+            continue;
+        if (atspi_accessible_get_process_id(application, nullptr) == pid) {
+            if (AtspiAccessible *window = findWindow(application, title)) {
+                scan.windowFound = true;
+                QRect frame;
+                if (windowExtents(window, &frame) && !frame.isEmpty()) {
+                    state.content = frame.size() == size ? QRectF(frame) : contentRect(window, frame);
+                    // Both axes have to agree, or the difference isn't a scale.
+                    const double across = size.width() / state.content.width();
+                    const double down = size.height() / state.content.height();
+                    if (qAbs(across - down) < 0.02 && across > 0.4 && across < 4)
+                        state.scale = across;
+                }
+                walk(window, state, 0);
+                g_object_unref(window);
+            }
+        }
+        g_object_unref(application);
+    }
+    g_object_unref(desktop);
+
+    scan.targets = tidyTargets(state.targets);
+    return scan;
+}
+
+QList<QRect> tidyTargets(const QList<QRect> &targets) {
+    QList<QRect> kept;
+    for (const QRect &rect : targets) {
+        const QPoint center = rect.center();
+        const bool duplicate = std::any_of(kept.cbegin(), kept.cend(), [&](const QRect &other) {
+            return (other.center() - center).manhattanLength() <= 8;
+        });
+        if (!duplicate)
+            kept << rect;
+    }
+    // Rows first, then left to right, with a little slack so things on one
+    // line that differ by a pixel or two stay in order.
+    std::stable_sort(kept.begin(), kept.end(), [](const QRect &a, const QRect &b) {
+        const int rowA = a.center().y() / 12, rowB = b.center().y() / 12;
+        return rowA != rowB ? rowA < rowB : a.x() < b.x();
+    });
+    return kept;
+}
