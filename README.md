@@ -15,6 +15,7 @@ short label. Type a label and it is clicked. Inspired by Vimac on the Mac.
 | `keyhint grid`   | Labels a grid over the window: a cell, then a spot in it             |
 | `keyhint scroll` | Scrolls the focused window                                           |
 | `keyhint targets`| Prints what `keyhint` would label (`--json`, `--window <address>`)   |
+| `keyhint preview shot.png` | Saves a picture of the screen with the hints drawn on it, touching nothing |
 
 The bar above the windows is labelled along with the focused window. The
 grid, on its own key, reaches any point no label landed on.
@@ -63,8 +64,9 @@ Two places, merged:
   `--force-renderer-accessibility`. These labels sit exactly on controls.
 - **What can be seen**, in a picture of the screen taken with `grim`: runs of
   text and icons. This is what makes it work in every window (a terminal, an
-  Electron app, a canvas) and on the bar, with nothing to set up. It can't
-  tell a link from the words around it, so a line of text is one label.
+  Electron app, a canvas) and on the bar, with nothing to set up. Running
+  text (a paragraph, a terminal's output) is left alone; a link inside a
+  sentence can't be told from the words around it.
 
 What is seen is kept only where the window named nothing itself.
 

@@ -16,6 +16,13 @@ Window {
 
     readonly property int labelSize: 13
 
+    // The screen itself, when the hints are drawn on a picture of it.
+    Image {
+        visible: backdrop !== ""
+        source: backdrop
+        anchors.fill: parent
+    }
+
     Item {
         id: keys
         objectName: "keys"

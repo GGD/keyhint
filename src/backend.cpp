@@ -71,11 +71,12 @@ void Backend::layOut() {
         const QRectF target = m_targets.at(i).translated(-m_screen.topLeft());
         const double wide = qCeil(key * m_labels.at(i).size()) + 8;
         const double middle = target.y() + (target.height() - tall) / 2;
-        // In the middle of a small target or a grid cell, at the start of
-        // a wide one; then beside it, below it, above it, after it.
-        const bool inside = m_gridStage != NoGrid || target.width() <= wide * 3;
+        // In the middle of a small target or a grid cell; astride the
+        // start of a wide one, so most of its first letters still show.
+        // Then beside it, below it, above it, after it.
+        const bool inside = m_gridStage != NoGrid || target.width() <= wide * 1.5;
         const QList<QPointF> spots{
-            {inside ? target.x() + (target.width() - wide) / 2 : target.x() + 4, middle},
+            {inside ? target.x() + (target.width() - wide) / 2 : target.x() - wide * 0.6, middle},
             {target.x() - wide - 1, middle},
             {target.x(), target.bottom() + 1},
             {target.x(), target.y() - tall - 1},

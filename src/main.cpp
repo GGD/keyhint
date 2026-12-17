@@ -3,7 +3,10 @@
 #include <QGuiApplication>
 #include <QJsonArray>
 #include <QJsonDocument>
+#include <QDir>
+#include <QFile>
 #include <QJsonObject>
+#include <QProcess>
 #include <QLocalServer>
 #include <QLocalSocket>
 #include <QQmlApplicationEngine>
@@ -29,12 +32,14 @@
 
 namespace {
 
-const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json] [--window <address>]]\n"
+const char *kUsage = "Usage: keyhint [hint | grid | scroll | targets [--json] [--window <address>] | preview <file.png>]\n"
                      "\n"
                      "  hint     Label what can be clicked in the focused window (the default)\n"
                      "  grid     Label a grid over the focused window, to reach any point in it\n"
                      "  scroll   Scroll the focused window with j k h l d u g G\n"
-                     "  targets  Print what hint would label, without showing anything\n";
+                     "  targets  Print what hint would label, without showing anything\n"
+                     "  preview <file.png> [--window <address>]\n"
+                     "           Save a picture of the screen with the hints drawn on it\n";
 
 // What `hint` would label, for scripts and for finding out why an
 // application shows no hints. Needs no display.
@@ -93,7 +98,12 @@ int main(int argc, char *argv[]) {
         printf("%lld targets\n", static_cast<long long>(found.size()));
         return image.save(arguments.at(2)) ? 0 : 1;
     }
-    if (command != "hint" && command != "grid" && command != "scroll") {
+    // `preview` draws the hints on a picture of the screen and saves it,
+    // touching nothing: for seeing what a window would get, and for reports.
+    const bool preview = command == "preview" && arguments.size() >= 2;
+    if (preview)
+        qputenv("QT_QPA_PLATFORM", "offscreen");
+    if (command != "hint" && command != "grid" && command != "scroll" && !preview) {
         fputs(kUsage, stderr);
         return 1;
     }
@@ -109,7 +119,7 @@ int main(int argc, char *argv[]) {
     const QString shot = qEnvironmentVariable("OMARCHY_LOOK_SCREENSHOT");
     const bool demo = !shot.isEmpty();
     QLocalServer running;
-    if (!demo) {
+    if (!demo && !preview) {
         const QString name = qEnvironmentVariable("XDG_RUNTIME_DIR", "/tmp") + "/keyhint.sock";
         QLocalSocket other;
         other.connectToServer(name);
@@ -134,10 +144,18 @@ int main(int argc, char *argv[]) {
     if (demo) {
         scanner = std::make_unique<DemoScanner>();
         pointer = std::make_unique<DemoPointer>();
+    } else if (preview) {
+        auto desktop = std::make_unique<DesktopScanner>();
+        const qsizetype window = arguments.indexOf("--window");
+        if (window >= 0)
+            desktop->setWindow(arguments.value(window + 1));
+        scanner = std::move(desktop);
+        pointer = std::make_unique<DemoPointer>();
     } else {
         scanner = std::make_unique<DesktopScanner>();
         pointer = std::make_unique<WaylandPointer>();
     }
+    // A problem stays up for the preview to catch; nothing times out there.
     Backend backend(command == "scroll" ? Backend::Scroll : command == "grid" ? Backend::Grid : Backend::Hint,
                     scanner.get(), pointer.get());
 
@@ -147,6 +165,12 @@ int main(int argc, char *argv[]) {
     engine.rootContext()->setContextProperty("theme", &theme);
     engine.rootContext()->setContextProperty("backend", &backend);
     engine.rootContext()->setContextProperty("demo", demo);
+    QString backdrop;
+    if (preview) {
+        backdrop = QDir::temp().filePath(QString("keyhint-preview-%1.png").arg(QCoreApplication::applicationPid()));
+        QProcess::execute("grim", {backdrop});
+    }
+    engine.rootContext()->setContextProperty("backdrop", preview ? QUrl::fromLocalFile(backdrop).toString() : QString());
     engine.load(QUrl("qrc:/Main.qml"));
     if (engine.rootObjects().isEmpty())
         return 1;
@@ -159,7 +183,15 @@ int main(int argc, char *argv[]) {
         QScreen *screen = focused.isEmpty() ? nullptr : QGuiApplication::screenAt(focused.center());
         if (!screen)
             screen = QGuiApplication::primaryScreen();
-        backend.setScreen(demo ? QRect() : screen->geometry());
+        backend.setScreen(demo ? QRect() : preview ? focused : screen->geometry());
+        if (preview) {
+            window->resize(focused.size());
+            QTimer::singleShot(400, window, [&, window] {
+                const bool saved = window->grabWindow().save(arguments.at(1));
+                QFile::remove(backdrop);
+                QCoreApplication::exit(saved ? 0 : 1);
+            });
+        }
         window->setScreen(screen);
         if (QGuiApplication::platformName() == "wayland") {
             // Above everything, with the keyboard to itself until it closes.

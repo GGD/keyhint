@@ -12,6 +12,12 @@ public:
 
     void start(bool wantTargets) override;
 
+    // Scan this Hyprland window rather than the focused one.
+    void setWindow(const QString &address) { m_window = address; }
+
     // The same scan, blocking, for commands that have no window to keep alive.
     static ScanResult scan(bool wantTargets, const QString &windowAddress = {});
+
+private:
+    QString m_window;
 };

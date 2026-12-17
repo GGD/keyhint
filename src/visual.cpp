@@ -2,6 +2,7 @@
 
 #include <QVarLengthArray>
 
+#include <algorithm>
 #include <cstdlib>
 #include <numeric>
 #include <vector>
@@ -18,6 +19,9 @@ constexpr int kJoinAcross = 14, kJoinAcrossDense = 7, kJoinDown = 3;
 // What is kept: bigger than a speck, smaller than a picture or a paragraph.
 constexpr int kMinSide = 7, kMaxWidth = 420, kMaxHeight = 150;
 constexpr int kMostTargets = 600;
+// Pieces of one line of running text sit this close; separate controls on a
+// row (tabs, toolbar buttons) sit further apart.
+constexpr int kSameSentence = 22;
 
 int find(std::vector<int> &parent, int i) {
     while (parent[i] != i) {
@@ -135,20 +139,54 @@ QList<QRect> detectTargets(const QImage &source, bool dense) {
         }
     }
 
-    QList<QRect> targets;
+    QList<QRect> shapes;
     for (const Box &box : boxes) {
         if (box.right < 0)
             continue;
         const QRect rect(QPoint(box.left, box.top), QPoint(box.right, box.bottom));
-        if (rect.width() < kMinSide || rect.height() < kMinSide || rect.width() > kMaxWidth
-            || rect.height() > kMaxHeight)
+        if (rect.width() < kMinSide || rect.height() < kMinSide || rect.height() > kMaxHeight)
             continue;
         // A shape that barely fills its box is a stray corner or a thin arc.
         if (box.pixels * 6 < rect.width() * rect.height() && box.pixels < 40)
             continue;
-        targets << rect;
-        if (targets.size() >= kMostTargets)
-            break;
+        shapes << rect;
     }
+
+    // Running text is not something to click: a sentence, a paragraph, a
+    // terminal's output. It shows as shapes strung closely along one line
+    // for longer than any control is wide, and the whole string goes.
+    QList<bool> prose(shapes.size(), false);
+    if (!dense) {
+        QList<int> order(shapes.size());
+        std::iota(order.begin(), order.end(), 0);
+        std::sort(order.begin(), order.end(), [&](int a, int b) { return shapes[a].x() < shapes[b].x(); });
+        QList<bool> strung(shapes.size(), false);
+        for (int start : std::as_const(order)) {
+            if (strung[start])
+                continue;
+            QList<int> line{start};
+            QRect reach = shapes[start];
+            for (int next : std::as_const(order)) {
+                if (strung[next] || next == start || shapes[next].x() < reach.x())
+                    continue;
+                const QRect &shape = shapes[next];
+                const int shared = qMin(reach.bottom(), shape.bottom()) - qMax(reach.top(), shape.top());
+                if (shape.x() - reach.right() <= kSameSentence && shared * 2 > qMin(reach.height(), shape.height())) {
+                    line << next;
+                    reach = reach.united(shape);
+                }
+            }
+            for (int member : std::as_const(line))
+                strung[member] = true;
+            if (reach.width() > kMaxWidth)
+                for (int member : std::as_const(line))
+                    prose[member] = true;
+        }
+    }
+
+    QList<QRect> targets;
+    for (int i = 0; i < shapes.size() && targets.size() < kMostTargets; ++i)
+        if (!prose[i] && shapes[i].width() <= kMaxWidth)
+            targets << shapes[i];
     return targets;
 }

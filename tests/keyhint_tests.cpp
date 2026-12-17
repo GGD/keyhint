@@ -774,6 +774,7 @@ private slots:
         engine.rootContext()->setContextProperty("theme", &theme);
         engine.rootContext()->setContextProperty("backend", &backend);
         engine.rootContext()->setContextProperty("demo", false);
+        engine.rootContext()->setContextProperty("backdrop", QString());
         engine.load(QUrl("qrc:/Main.qml"));
         QVERIFY(!engine.rootObjects().isEmpty());
         auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().first());
@@ -849,6 +850,7 @@ private slots:
             engine.rootContext()->setContextProperty("theme", &theme);
             engine.rootContext()->setContextProperty("backend", &backend);
             engine.rootContext()->setContextProperty("demo", false);
+        engine.rootContext()->setContextProperty("backdrop", QString());
             engine.load(QUrl("qrc:/Main.qml"));
             auto *window = qobject_cast<QQuickWindow *>(engine.rootObjects().value(0));
             if (window) {

@@ -122,8 +122,8 @@ ScanResult DesktopScanner::scan(bool wantTargets, const QString &windowAddress) 
 }
 
 void DesktopScanner::start(bool wantTargets) {
-    QThread *thread = QThread::create([this, wantTargets] {
-        const ScanResult result = scan(wantTargets);
+    QThread *thread = QThread::create([this, wantTargets, window = m_window] {
+        const ScanResult result = scan(wantTargets, window);
         QMetaObject::invokeMethod(this, [this, result] { emit finished(result); }, Qt::QueuedConnection);
     });
     connect(thread, &QThread::finished, thread, &QObject::deleteLater);
